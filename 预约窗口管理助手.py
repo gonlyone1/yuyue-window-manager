@@ -89,7 +89,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.2.3"
+APP_VERSION = "5.2.4"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -865,10 +865,14 @@ def build_normal_edge_args(
 
 
 def build_profile_edge_args(
-    edge: str, profile: Path, url: str, rect: tuple[int, int, int, int]
+    edge: str,
+    profile: Path,
+    url: str,
+    rect: tuple[int, int, int, int],
+    compat_disable_gpu: bool = False,
 ) -> list[str]:
     x, y, w, h = rect
-    return [
+    args = [
         edge,
         f"--user-data-dir={profile}",
         "--no-first-run",
@@ -879,9 +883,11 @@ def build_profile_edge_args(
         "--remote-debugging-port=0",
         f"--window-size={max(400, int(w))},{max(240, int(h))}",
         f"--window-position={int(x)},{int(y)}",
-        "--new-window",
-        url,
     ]
+    if compat_disable_gpu:
+        args.extend(["--no-sandbox", "--disable-gpu"])
+    args.extend(["--new-window", url])
+    return args
 
 
 def build_shared_edge_args(
@@ -4387,7 +4393,9 @@ class App:
                         continue
                     ensure_profile_name(profile, display)
                     before = {w.hwnd for w in list_edge_windows()}
-                    args = build_profile_edge_args(edge, profile, url, item["rect"])
+                    args = build_profile_edge_args(
+                        edge, profile, url, item["rect"], self.compat_disable_gpu
+                    )
                     proc = subprocess.Popen(args, close_fds=True)
                     win = wait_for_edge_window(proc, marker, before)
                     if win:

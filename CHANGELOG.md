@@ -1,5 +1,10 @@
 # 版本记录
 
+## v5.2.4
+
+- 修复“每人独立配置”窗口无标题/空白：独立配置启动参数也加上 `--no-sandbox`、`--disable-gpu`。
+- 独立配置与共享模式使用同一套兼容参数，避免 Edge 渲染进程崩溃。
+
 ## v5.2.3
 
 - 修复“每人独立配置”启动失败：`Process32FirstW/Process32NextW` 的 argtypes 被两处代码反复改成不同的 `PROCESSENTRY32W` 指针类型，导致 `TypeError`。
