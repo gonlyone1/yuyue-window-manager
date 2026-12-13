@@ -1,0 +1,25 @@
+# 运行数据：预约人员姓名/手机号/身份证、Edge 登录 Cookie、日志
+data/
+
+# 发布包与构建产物（发布包放到 GitHub Releases，不进源码仓库）
+发布/
+_internal/
+dist/
+build/
+*.spec
+_uv*/
+_uvvenv/
+_tmp*/
+__pycache__/
+*.py[cod]
+
+# 可执行文件和快捷方式
+预约窗口管理助手.exe
+*.lnk
+
+# 临时文件
+*.log
+*.bak
+素材/_*.png
+Thumbs.db
+desktop.ini

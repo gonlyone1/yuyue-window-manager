@@ -1,0 +1,380 @@
+# -*- coding: utf-8 -*-
+"""
+定时同步点击引擎
+=================
+
+* 北京时间（UTC+8）换算、解析与显示；
+* 多窗口 CDP 点击的预检、倒计时、Barrier 同步和结果收集；
+* 只点击一次，不自动重试；可随时取消。
+
+点击本身由 edge_cdp.CdpPage.click() 完成；本模块不直接操作 Tk。
+"""
+
+from __future__ import annotations
+
+import ctypes
+import logging
+import queue
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+from urllib.parse import urlparse
+
+from edge_cdp import CdpPage
+
+BEIJING_TZ = timezone(timedelta(hours=8), "北京时间")
+
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+
+
+def beijing_now() -> datetime:
+    """当前北京时间（UTC+8），不依赖系统时区设置。"""
+    return datetime.now(timezone.utc).astimezone(BEIJING_TZ)
+
+
+def beijing_text(dt: Optional[datetime] = None, millis: bool = False) -> str:
+    value = dt or beijing_now()
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=BEIJING_TZ)
+    value = value.astimezone(BEIJING_TZ)
+    if millis:
+        return value.strftime("%Y-%m-%d %H:%M:%S.") + f"{value.microsecond // 1000:03d}"
+    return value.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def system_timezone_text() -> tuple[str, bool]:
+    """返回系统时区描述和是否为中国标准时间（UTC+8）。"""
+    try:
+        local = datetime.now().astimezone()
+        offset = local.utcoffset() or timedelta(0)
+        total_minutes = int(offset.total_seconds() // 60)
+        sign = "+" if total_minutes >= 0 else "-"
+        hours, minutes = divmod(abs(total_minutes), 60)
+        text = f"系统时区：UTC{sign}{hours:02d}:{minutes:02d}"
+        if total_minutes == 480:
+            return text + "（北京时间）", True
+        return text + "（程序已自动按北京时间换算）", False
+    except Exception:
+        return "系统时区：未知（程序按北京时间换算）", False
+
+
+def parse_beijing_time(text: str) -> datetime:
+    """把 'YYYY-MM-DD HH:MM:SS[.fff]' 解析为北京时间。"""
+    raw = (text or "").strip()
+    if not raw:
+        raise ValueError("请填写执行时间")
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S"):
+        try:
+            dt = datetime.strptime(raw, fmt)
+            return dt.replace(tzinfo=BEIJING_TZ)
+        except ValueError:
+            continue
+    raise ValueError("时间格式应为：YYYY-MM-DD HH:MM:SS（可带 .毫秒）")
+
+
+def format_countdown(seconds: float) -> str:
+    if seconds <= 0:
+        return "00:00:00.000"
+    total_ms = int(seconds * 1000)
+    h, rem = divmod(total_ms, 3600_000)
+    m, rem = divmod(rem, 60_000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
+
+
+def _set_awake(active: bool) -> None:
+    try:
+        flags = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if active else 0)
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+    except Exception:
+        pass
+
+
+@dataclass
+class ClickParticipant:
+    slot_index: int
+    page: CdpPage
+    x: int
+    y: int
+    target_desc: str = ""
+    target_sig: str = ""
+    viewport: tuple[int, int] = (0, 0)
+    scroll: tuple[float, float] = (0.0, 0.0)
+    url: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"窗口 {self.slot_index + 1}"
+
+
+@dataclass
+class ClickResult:
+    slot_index: int
+    sent_at: float = 0.0
+    error: str = ""
+
+
+def element_signature(desc: dict) -> str:
+    """用于判断取点位置是否仍是同一类元素。
+
+    不把按钮文字纳入签名：银行的“立即预约/剩余3秒”等文字可能动态变化，
+    文字变化不应导致定时点击被误取消；位置、滚动、viewport 仍会校验。
+    """
+    if not desc or not desc.get("ok"):
+        return ""
+    return f"{desc.get('tag','')}|{desc.get('id','')}"
+
+
+def describe_element(desc: dict) -> str:
+    if not desc or not desc.get("ok"):
+        return "未识别到元素"
+    tag = str(desc.get("tag", "") or "").lower()
+    text = str(desc.get("text", "") or "").strip()
+    text = text.replace("\n", " ")[:30]
+    if text:
+        return f"{tag}「{text}」"
+    return tag or "未知元素"
+
+
+def precheck_participant(p: ClickParticipant) -> tuple[list[str], dict, dict]:
+    """检查单个窗口；返回 (问题列表, 页面状态, 目标描述)。"""
+    problems: list[str] = []
+    # 用户可能在不同窗口里滚到了不同位置；点击前统一回到取点时的滚动位置，
+    # 这样同一个视口坐标在 9 个窗口里都指向同一个按钮。
+    if p.scroll:
+        try:
+            p.page.evaluate(
+                f"window.scrollTo({float(p.scroll[0])}, {float(p.scroll[1])});"
+                "'ok'",
+                timeout=2.0,
+            )
+            time.sleep(0.08)
+        except Exception:
+            pass
+    try:
+        state = p.page.get_state(timeout=2.0)
+    except Exception as exc:
+        return ([f"无法连接页面：{exc}"], {}, {})
+    if state.get("ready") not in ("complete", "interactive"):
+        problems.append(f"页面未加载完成（{state.get('ready')}）")
+    width = int(state.get("width", 0) or 0)
+    height = int(state.get("height", 0) or 0)
+    if not (0 <= int(p.x) < width and 0 <= int(p.y) < height):
+        problems.append(f"坐标 ({p.x},{p.y}) 超出可视区 {width}×{height}")
+    if p.viewport and (
+        abs(width - int(p.viewport[0])) > 4
+        or abs(height - int(p.viewport[1])) > 4
+    ):
+        problems.append(f"窗口可视区变化：{width}×{height}，取点时是 {p.viewport[0]}×{p.viewport[1]}")
+    if p.scroll:
+        if abs(float(state.get("scrollX", 0)) - float(p.scroll[0])) > 4 or abs(
+            float(state.get("scrollY", 0)) - float(p.scroll[1])
+        ) > 4:
+            problems.append("页面滚动位置已变化，请重新取点")
+    if p.url:
+        expected_host = (urlparse(p.url).hostname or "").lower().removeprefix("www.")
+        actual_host = (urlparse(str(state.get("url", ""))).hostname or "").lower().removeprefix("www.")
+        if expected_host and not (
+            actual_host == expected_host or actual_host.endswith("." + expected_host)
+        ):
+            problems.append(f"页面域名不是预约网址（{actual_host or '空白页'}）")
+    try:
+        desc = p.page.describe_point(p.x, p.y, timeout=2.0)
+    except Exception as exc:
+        desc = {"ok": False}
+        problems.append(f"无法读取点击位置：{exc}")
+    if not desc.get("ok"):
+        problems.append("点击位置没有可点击元素")
+    else:
+        sig = element_signature(desc)
+        if p.target_sig and sig and sig != p.target_sig:
+            problems.append(f"目标元素已变化（现在：{describe_element(desc)}）")
+    return problems, state, desc
+
+
+class TimedClickJob:
+    """一次性定时点击任务。"""
+
+    def __init__(
+        self,
+        participants: list[ClickParticipant],
+        target_dt: datetime,
+        event_queue: queue.Queue,
+        logger: Optional[logging.Logger] = None,
+    ):
+        self.participants = list(participants)
+        self.target_dt = target_dt
+        self.target_epoch = target_dt.timestamp()
+        self.target_text = beijing_text(target_dt, millis=True)
+        self.event_queue = event_queue
+        self.logger = logger or logging.getLogger("yuyue")
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._fired = False
+        self._done = False
+        self.results: dict[int, ClickResult] = {}
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._run, name="timed-click", daemon=True)
+        self._thread.start()
+
+    def cancel(self, reason: str = "用户取消") -> bool:
+        if self._fired:
+            return False
+        self._stop.set()
+        self._emit("click_cancelled", reason)
+        return True
+
+    def _emit(self, kind: str, *args: Any) -> None:
+        try:
+            self.event_queue.put((kind, *args))
+        except Exception:
+            pass
+
+    def _log(self, level: int, msg: str, *args: Any) -> None:
+        try:
+            self.logger.log(level, msg, *args)
+        except Exception:
+            pass
+
+    def _run(self) -> None:
+        _set_awake(True)
+        try:
+            self._emit("click_armed", self.target_text)
+            self._log(logging.INFO, "定时点击已准备：%s，%d 个窗口", self.target_text, len(self.participants))
+
+            # 先等到 T-4 秒，再做一次并行预检
+            precheck_at = self.target_epoch - 4.0
+            while True:
+                remain = precheck_at - time.time()
+                if remain <= 0:
+                    break
+                if self._stop.wait(min(0.5, remain)):
+                    self._log(logging.INFO, "定时点击在倒计时中取消")
+                    return
+            if self._stop.is_set():
+                return
+            if time.time() > self.target_epoch + 0.5:
+                self._emit(
+                    "click_precheck_failed",
+                    [f"已经错过目标时间（{self.target_text}），本次不点击"],
+                    self.target_text,
+                )
+                return
+
+            problems: list[str] = []
+            valid: list[ClickParticipant] = []
+            with ThreadPoolExecutor(max_workers=max(1, min(9, len(self.participants)))) as pool:
+                futures = {pool.submit(precheck_participant, p): p for p in self.participants}
+                for future, p in futures.items():
+                    try:
+                        issues, _state, _desc = future.result(timeout=2.5)
+                    except Exception as exc:
+                        issues = [f"检查超时或失败：{exc}"]
+                    if issues:
+                        problems.append(f"{p.label}：" + "；".join(issues))
+                    else:
+                        valid.append(p)
+            if self._stop.is_set():
+                return
+            if not valid:
+                self._emit("click_precheck_failed", problems or ["没有可执行窗口"], self.target_text)
+                self._log(logging.ERROR, "定时点击预检失败：%s", " | ".join(problems))
+                return
+            if problems:
+                self._emit("click_partial", problems, len(valid), self.target_text)
+                self._log(
+                    logging.WARNING,
+                    "以下窗口预检失败已跳过，继续点击其余 %d 个：%s",
+                    len(valid),
+                    " | ".join(problems),
+                )
+            self.participants = valid
+            self._emit("click_progress", f"预检通过，{len(valid)} 个窗口等待执行")
+
+            # 等到 T-0.4 秒再创建线程，减少空转
+            start_threads_at = self.target_epoch - 0.4
+            while True:
+                remain = start_threads_at - time.time()
+                if remain <= 0:
+                    break
+                if self._stop.wait(min(0.1, remain)):
+                    return
+            if self._stop.is_set():
+                return
+
+            barrier = threading.Barrier(len(self.participants) + 1, timeout=5.0)
+            results: dict[int, ClickResult] = {}
+            result_lock = threading.Lock()
+            threads: list[threading.Thread] = []
+
+            def fire(p: ClickParticipant) -> None:
+                try:
+                    barrier.wait()
+                except Exception:
+                    return
+                sent_at = time.time()
+                error = ""
+                try:
+                    p.page.click(p.x, p.y, timeout=5.0)
+                except Exception as exc:
+                    error = str(exc)
+                with result_lock:
+                    results[p.slot_index] = ClickResult(p.slot_index, sent_at, error)
+
+            for p in self.participants:
+                th = threading.Thread(target=fire, args=(p,), name=f"click-{p.slot_index+1}", daemon=True)
+                th.start()
+                threads.append(th)
+
+            # 精确等到目标时刻
+            target_mono = time.monotonic() + (self.target_epoch - time.time())
+            while True:
+                if self._stop.is_set():
+                    return
+                remain = target_mono - time.monotonic()
+                if remain <= 0.002:
+                    break
+                if remain > 0.05:
+                    time.sleep(min(0.02, remain - 0.02))
+            while time.monotonic() < target_mono:
+                pass
+
+            self._fired = True
+            try:
+                barrier.wait()
+            except Exception:
+                pass
+            for th in threads:
+                th.join(timeout=6.0)
+            self._done = True
+
+            self.results = results
+            for p in self.participants:
+                r = results.get(p.slot_index)
+                if r is None:
+                    r = ClickResult(p.slot_index, 0.0, "点击线程未返回结果")
+                self._emit("click_result", r.slot_index, r.sent_at, r.error)
+            self._emit("click_done", list(results.values()), self.target_text)
+            stamps = [r.sent_at for r in results.values() if r.sent_at and not r.error]
+            if stamps:
+                spread_ms = (max(stamps) - min(stamps)) * 1000
+                self._log(logging.INFO, "定时点击完成，实际发送时间差 %.1f ms", spread_ms)
+            else:
+                self._log(logging.ERROR, "定时点击完成，但没有成功发送的窗口")
+        except Exception as exc:
+            self._log(logging.ERROR, f"定时点击异常：{exc}")
+            self._emit("click_precheck_failed", [f"程序异常：{exc}"], self.target_text)
+        finally:
+            _set_awake(False)
+            self._done = True
