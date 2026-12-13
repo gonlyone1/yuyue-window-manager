@@ -89,7 +89,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.2.4"
+APP_VERSION = "5.2.5"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -154,8 +154,8 @@ EDGE_MODE_SHARED = "shared"
 EDGE_MODE_PROFILES = "profiles"
 EDGE_MODE_NORMAL = "normal"
 EDGE_MODE_LABELS = {
-    EDGE_MODE_SHARED: "共用我的登录（推荐）",
-    EDGE_MODE_PROFILES: "每人独立配置",
+    EDGE_MODE_SHARED: "共用模式（推荐）",
+    EDGE_MODE_PROFILES: "独立配置",
     EDGE_MODE_NORMAL: "普通窗口（无调试端口）",
 }
 EDGE_MODE_BY_LABEL = {v: k for k, v in EDGE_MODE_LABELS.items()}
@@ -3457,7 +3457,7 @@ class App:
         elif mode == EDGE_MODE_NORMAL:
             self._set_status("已切换为普通窗口模式；不用调试端口，但会按顺序点击，需重新取点。")
         else:
-            self._set_status("已切换为每人独立配置；每个窗口需要单独登录。")
+            self._set_status("已切换为独立配置；每个窗口需要单独登录。")
 
     def _on_compat_toggle(self) -> None:
         self.compat_disable_gpu = bool(self.compat_gpu_var.get())
@@ -5359,7 +5359,7 @@ class App:
             "用于同时管理多个 Microsoft Edge 预约窗口，\n"
             "并在设定的北京时间对所有窗口同步点击一次。\n\n"
             "默认共用本机 Edge 登录状态（所有窗口同一账号）；\n"
-            "也可切换为每人独立配置，或“普通窗口（无调试端口）”。\n"
+            "也可切换为独立配置，或“普通窗口（无调试端口）”。\n"
             "普通窗口模式用 Win32 截图/顺序点击，约 0.5～2 秒，不是毫秒同步。\n"
             "程序不会填写表单、不会自动提交其他内容，\n"
             "不会读取或绕过验证码、短信验证、身份核验。\n\n"
