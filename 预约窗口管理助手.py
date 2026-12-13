@@ -89,7 +89,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.2.0"
+APP_VERSION = "5.2.1"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -2577,6 +2577,16 @@ class App:
             return
         while True:
             try:
+                # 后台标签页/被遮挡的 Edge 窗口偶尔会截出空白；
+                # 截图前先把页面和窗口置前，强制一次绘制。
+                try:
+                    slot.cdp.request("Page.bringToFront", timeout=2.0)
+                except Exception:
+                    pass
+                if slot.hwnd:
+                    focus_window(slot.hwnd)
+                self.root.update_idletasks()
+                time.sleep(0.15)
                 png, css_w, css_h = slot.cdp.screenshot()
             except Exception as exc:
                 messagebox.showerror(
