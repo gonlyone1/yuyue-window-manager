@@ -89,7 +89,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.2.2"
+APP_VERSION = "5.2.3"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -560,12 +560,12 @@ def _process_names_snapshot() -> list[str]:
         kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
         kernel32.Process32FirstW.argtypes = [
             wintypes.HANDLE,
-            ctypes.POINTER(PROCESSENTRY32W),
+            ctypes.c_void_p,
         ]
         kernel32.Process32FirstW.restype = wintypes.BOOL
         kernel32.Process32NextW.argtypes = [
             wintypes.HANDLE,
-            ctypes.POINTER(PROCESSENTRY32W),
+            ctypes.c_void_p,
         ]
         kernel32.Process32NextW.restype = wintypes.BOOL
         snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
@@ -936,6 +936,10 @@ def process_descendants(root_pid: int) -> set[int]:
         ]
 
     result = {root_pid}
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    kernel32.Process32NextW.restype = wintypes.BOOL
     snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snap == wintypes.HANDLE(-1).value or not snap:
         return result
