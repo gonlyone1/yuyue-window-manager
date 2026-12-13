@@ -366,13 +366,29 @@ class CdpPage:
             height = int(state.get("height", 0) or 0)
         if width <= 0 or height <= 0:
             raise CdpError("无法读取页面可视区尺寸")
+        # clip 使用的是“页面坐标”，不是“视口坐标”；页面横向/纵向滚动后
+        # 必须加上 scrollX/scrollY，否则截到的是页面左上角，和用户看到的区域不一致。
+        scroll_x = 0.0
+        scroll_y = 0.0
+        try:
+            state = self.get_state(timeout=timeout)
+            scroll_x = float(state.get("scrollX", 0) or 0)
+            scroll_y = float(state.get("scrollY", 0) or 0)
+        except Exception:
+            pass
         result = self.request(
             "Page.captureScreenshot",
             {
                 "format": "png",
                 "fromSurface": True,
                 "captureBeyondViewport": False,
-                "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1},
+                "clip": {
+                    "x": scroll_x,
+                    "y": scroll_y,
+                    "width": width,
+                    "height": height,
+                    "scale": 1,
+                },
             },
             timeout=timeout,
         )
