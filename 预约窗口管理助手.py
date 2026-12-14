@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.3.2"
+APP_VERSION = "5.3.3"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -2191,21 +2191,34 @@ class App:
         )
         try:
             self.root.bind_all("<MouseWheel>", self._on_page_mousewheel, add="+")
+            canvas.bind("<MouseWheel>", self._on_page_mousewheel, add="+")
+            self.scroll_inner.bind("<MouseWheel>", self._on_page_mousewheel, add="+")
+        except Exception:
+            pass
+        self.root.after(300, self._bind_scroll_wheel)
+
+    def _bind_scroll_wheel(self, widget=None) -> None:
+        """给滚动区所有子控件绑定滚轮；Treeview 默认会拦截滚轮，这里统一改成整页滚动。"""
+        try:
+            target = widget or self.scroll_inner
+            target.bind("<MouseWheel>", self._on_page_mousewheel, add="+")
+            for child in target.winfo_children():
+                self._bind_scroll_wheel(child)
         except Exception:
             pass
 
-    def _on_page_mousewheel(self, event) -> None:
+    def _on_page_mousewheel(self, event):
         try:
             widget = self.root.winfo_containing(event.x_root, event.y_root)
-            if widget is None:
-                return
-            name = str(widget)
-            if name.startswith(str(self.sidebar)) or name.startswith(str(self.header_frame)):
-                return
+            if widget is not None:
+                name = str(widget)
+                if name.startswith(str(self.sidebar)) or name.startswith(str(self.header_frame)):
+                    return None
             step = -3 if event.delta > 0 else 3
             self.scroll_canvas.yview_scroll(step, "units")
+            return "break"
         except Exception:
-            pass
+            return None
 
     def _init_vertical_sash(self) -> None:
         try:
