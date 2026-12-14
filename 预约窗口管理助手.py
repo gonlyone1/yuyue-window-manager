@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.3.3"
+APP_VERSION = "5.3.4"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -2176,6 +2176,7 @@ class App:
         canvas = tk.Canvas(area, bg=UI_APP_BG, highlightthickness=0, bd=0)
         sb = ttk.Scrollbar(area, orient="vertical", command=canvas.yview)
         sb.pack(side="right", fill="y")
+        self.scrollbar = sb
         canvas.pack(side="left", fill="both", expand=True)
         canvas.configure(yscrollcommand=sb.set)
         self.scroll_canvas = canvas
@@ -2192,6 +2193,7 @@ class App:
         try:
             self.root.bind_all("<MouseWheel>", self._on_page_mousewheel, add="+")
             canvas.bind("<MouseWheel>", self._on_page_mousewheel, add="+")
+            sb.bind("<MouseWheel>", self._on_page_mousewheel, add="+")
             self.scroll_inner.bind("<MouseWheel>", self._on_page_mousewheel, add="+")
         except Exception:
             pass
@@ -2207,13 +2209,23 @@ class App:
         except Exception:
             pass
 
+    @staticmethod
+    def _is_widget_inside(widget, container) -> bool:
+        try:
+            path = str(widget)
+            base = str(container)
+            return path == base or path.startswith(base + ".")
+        except Exception:
+            return False
+
     def _on_page_mousewheel(self, event):
         try:
             widget = self.root.winfo_containing(event.x_root, event.y_root)
-            if widget is not None:
-                name = str(widget)
-                if name.startswith(str(self.sidebar)) or name.startswith(str(self.header_frame)):
-                    return None
+            if widget is not None and (
+                self._is_widget_inside(widget, self.sidebar)
+                or self._is_widget_inside(widget, self.header_frame)
+            ):
+                return None
             step = -3 if event.delta > 0 else 3
             self.scroll_canvas.yview_scroll(step, "units")
             return "break"
