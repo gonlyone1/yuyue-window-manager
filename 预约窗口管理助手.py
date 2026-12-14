@@ -89,7 +89,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.2.6"
+APP_VERSION = "5.2.7"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -159,6 +159,11 @@ UI_DANGER = "#dc2626"
 UI_DANGER_HOVER = "#b91c1c"
 UI_SELECT = "#dbeafe"
 UI_HEADER_BG = "#ffffff"
+UI_SIDEBAR = "#0f172a"
+UI_SIDEBAR_SOFT = "#1e293b"
+UI_SIDEBAR_TEXT = "#e5e7eb"
+UI_SIDEBAR_MUTED = "#94a3b8"
+UI_SIDEBAR_ACCENT = "#60a5fa"
 
 
 def _mix_color(color: str, other: str = "#000000", ratio: float = 0.12) -> str:
@@ -1937,12 +1942,19 @@ class App:
             pass
         self.root.option_add("*tearOff", False)
         self.root.configure(bg=UI_APP_BG)
-        self.root.minsize(1100, 640)
+        self.root.minsize(1180, 680)
         self._set_initial_geometry()
+
+        # 左侧深色侧栏 + 右侧浅色工作区
+        self.shell = tk.Frame(self.root, bg=UI_APP_BG)
+        self.shell.pack(fill="both", expand=True)
+        self._build_sidebar(self.shell)
+        self.content = tk.Frame(self.shell, bg=UI_APP_BG)
+        self.content.pack(side="left", fill="both", expand=True)
 
         # 顶部标题（浅色横幅 + 北京时间胶囊）
         header = tk.Frame(
-            self.root,
+            self.content,
             bg=UI_HEADER_BG,
             highlightbackground=UI_BORDER,
             highlightthickness=1,
@@ -1997,7 +2009,7 @@ class App:
         self._build_settings()
 
         # 中间左右分栏
-        self.main_paned = ttk.Panedwindow(self.root, orient=tk.HORIZONTAL)
+        self.main_paned = ttk.Panedwindow(self.content, orient=tk.HORIZONTAL)
         self.main_paned.pack(side="top", fill="both", expand=True, padx=16, pady=(0, 6))
         self._build_person_panel()
         self._build_window_panel()
@@ -2006,19 +2018,160 @@ class App:
         self._build_menu()
         self._update_edge_status()
 
+    def _build_sidebar(self, parent: tk.Frame) -> None:
+        side = tk.Frame(parent, bg=UI_SIDEBAR, width=214)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        self.sidebar = side
+
+        brand = tk.Frame(side, bg=UI_SIDEBAR, padx=16, pady=16)
+        brand.pack(fill="x")
+        try:
+            logo_path = ASSET_DIR / "图标.png"
+            if logo_path.exists():
+                self._sidebar_logo = tk.PhotoImage(file=str(logo_path)).subsample(5, 5)
+                tk.Label(brand, image=self._sidebar_logo, bg=UI_SIDEBAR).pack(anchor="w", pady=(0, 10))
+        except Exception:
+            pass
+        tk.Label(
+            brand,
+            text="预约窗口\n管理助手",
+            bg=UI_SIDEBAR,
+            fg=UI_SIDEBAR_TEXT,
+            justify="left",
+            font=("Microsoft YaHei UI", 15, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            brand,
+            text=f"v{APP_VERSION} · Edge 多窗口",
+            bg=UI_SIDEBAR,
+            fg=UI_SIDEBAR_MUTED,
+            font=("Microsoft YaHei UI", 8),
+        ).pack(anchor="w", pady=(5, 0))
+        tk.Frame(side, bg="#334155", height=1).pack(fill="x", padx=16, pady=(4, 12))
+
+        tk.Label(
+            side,
+            text="当前状态",
+            bg=UI_SIDEBAR,
+            fg=UI_SIDEBAR_MUTED,
+            font=("Microsoft YaHei UI", 8, "bold"),
+        ).pack(anchor="w", padx=16)
+
+        def stat_row(label: str, var: tk.StringVar) -> None:
+            row = tk.Frame(side, bg=UI_SIDEBAR)
+            row.pack(fill="x", padx=16, pady=(7, 0))
+            tk.Label(
+                row,
+                text=label,
+                bg=UI_SIDEBAR,
+                fg=UI_SIDEBAR_MUTED,
+                font=("Microsoft YaHei UI", 9),
+            ).pack(side="left")
+            tk.Label(
+                row,
+                textvariable=var,
+                bg=UI_SIDEBAR,
+                fg=UI_SIDEBAR_TEXT,
+                font=("Microsoft YaHei UI", 10, "bold"),
+            ).pack(side="right")
+
+        self.side_people_var = tk.StringVar(value="0 人")
+        self.side_running_var = tk.StringVar(value="0 / 0")
+        self.side_assigned_var = tk.StringVar(value="0 个")
+        stat_row("预约人员", self.side_people_var)
+        stat_row("运行窗口", self.side_running_var)
+        stat_row("已分配", self.side_assigned_var)
+
+        tk.Frame(side, bg="#334155", height=1).pack(fill="x", padx=16, pady=(14, 12))
+        tk.Label(
+            side,
+            text="快捷入口",
+            bg=UI_SIDEBAR,
+            fg=UI_SIDEBAR_MUTED,
+            font=("Microsoft YaHei UI", 8, "bold"),
+        ).pack(anchor="w", padx=16)
+
+        def side_button(text: str, command) -> None:
+            btn = tk.Button(
+                side,
+                text=text,
+                command=command,
+                bg=UI_SIDEBAR_SOFT,
+                fg=UI_SIDEBAR_TEXT,
+                activebackground="#334155",
+                activeforeground="#ffffff",
+                relief="flat",
+                bd=0,
+                anchor="w",
+                padx=12,
+                pady=7,
+                cursor="hand2",
+                font=("Microsoft YaHei UI", 9),
+            )
+            btn.pack(fill="x", padx=12, pady=(6, 0))
+            btn.bind(
+                "<Enter>",
+                lambda _e, b=btn: b.configure(bg="#334155"),
+                add="+",
+            )
+            btn.bind(
+                "<Leave>",
+                lambda _e, b=btn: b.configure(bg=UI_SIDEBAR_SOFT),
+                add="+",
+            )
+
+        side_button("打开数据目录", lambda: self._open_path(DATA_DIR))
+        side_button("查看使用说明", self._open_readme)
+
+        tk.Frame(side, bg="#334155", height=1).pack(fill="x", padx=16, pady=(14, 12))
+        tk.Label(
+            side,
+            text="操作顺序",
+            bg=UI_SIDEBAR,
+            fg=UI_SIDEBAR_MUTED,
+            font=("Microsoft YaHei UI", 8, "bold"),
+        ).pack(anchor="w", padx=16)
+        tk.Label(
+            side,
+            text="① 录入人员\n② 启动窗口\n③ 滚动到按钮取点\n④ 设时执行",
+            bg=UI_SIDEBAR,
+            fg=UI_SIDEBAR_MUTED,
+            justify="left",
+            font=("Microsoft YaHei UI", 8),
+        ).pack(anchor="w", padx=16, pady=(6, 0))
+
+        footer = tk.Frame(side, bg=UI_SIDEBAR)
+        footer.pack(side="bottom", fill="x", padx=16, pady=14)
+        self.sidebar_edge_label = tk.Label(
+            footer,
+            text="● Microsoft Edge",
+            bg=UI_SIDEBAR,
+            fg=UI_SIDEBAR_MUTED,
+            font=("Microsoft YaHei UI", 8),
+        )
+        self.sidebar_edge_label.pack(anchor="w")
+        tk.Label(
+            footer,
+            text="仅供个人预约使用",
+            bg=UI_SIDEBAR,
+            fg="#64748b",
+            font=("Microsoft YaHei UI", 8),
+        ).pack(anchor="w", pady=(4, 0))
+
     def _set_initial_geometry(self) -> None:
         area = get_work_area()
         x, y, w, h = area
         # 预留标题栏和边框空间，避免窗口底部被任务栏遮住
-        width = min(1220, max(1000, w - 80))
-        height = min(800, max(640, h - 70))
+        width = min(1380, max(1180, w - 90))
+        height = min(840, max(680, h - 80))
         left = x + max(0, (w - width) // 2)
         top = y + max(0, (h - height - 60) // 2)
         self.root.geometry(f"{width}x{height}+{left}+{top}")
 
     def _build_settings(self) -> None:
         self.settings_frame = ttk.LabelFrame(
-            self.root, text=" 预约设置 ", padding=(12, 9), style="Card.TLabelframe"
+            self.content, text=" 预约设置 ", padding=(12, 9), style="Card.TLabelframe"
         )
         self.settings_frame.pack(side="top", fill="x", padx=16, pady=(6, 8))
         self.settings_frame.columnconfigure(1, weight=1)
@@ -2095,7 +2248,7 @@ class App:
         self._update_edge_mode_hint()
 
         buttons = ttk.Frame(self.settings_frame)
-        buttons.grid(row=2, column=3, sticky="e")
+        buttons.grid(row=4, column=0, columnspan=4, sticky="e", pady=(8, 0))
         self.btn_launch_all = AccentButton(
             buttons, text="启动全部窗口", command=self._launch_all
         )
@@ -2227,7 +2380,7 @@ class App:
         self.btn_clear_assign.pack(side="left")
 
     def _build_bottom_panel(self) -> None:
-        self.bottom_frame = ttk.Frame(self.root, height=240)
+        self.bottom_frame = ttk.Frame(self.content, height=240)
         self.bottom_frame.pack(side="bottom", fill="x", padx=16, pady=(0, 6))
         self.bottom_frame.pack_propagate(False)
         self.notebook = ttk.Notebook(self.bottom_frame)
@@ -2352,7 +2505,7 @@ class App:
         ).grid(row=4, column=0, columnspan=6, sticky="w", pady=(4, 0))
 
     def _build_statusbar(self) -> None:
-        bar = ttk.Frame(self.root, padding=(16, 4, 16, 4))
+        bar = ttk.Frame(self.content, padding=(16, 4, 16, 4))
         bar.pack(side="bottom", fill="x")
         self.status_var = tk.StringVar(value="准备就绪。请先填写预约网址并录入预约人员。")
         ttk.Label(bar, textvariable=self.status_var, style="Status.TLabel").pack(side="left")
@@ -2420,6 +2573,16 @@ class App:
                 self.edge_status_label.configure(text="● Microsoft Edge 已就绪", style="EdgeOk.TLabel")
         else:
             self.edge_status_label.configure(text="● 未找到 Microsoft Edge", style="EdgeBad.TLabel")
+        try:
+            if not (self.edge_path and Path(self.edge_path).is_file()):
+                side_text, side_color = "● 未找到 Edge", "#f87171"
+            elif getattr(self, "security_software", []) and self.edge_mode != EDGE_MODE_NORMAL:
+                side_text, side_color = "● Edge 已就绪（调试受限）", "#fbbf24"
+            else:
+                side_text, side_color = "● Edge 已就绪", "#4ade80"
+            self.sidebar_edge_label.configure(text=side_text, fg=side_color)
+        except Exception:
+            pass
 
     def _update_layout_label(self) -> None:
         cols, rows = LAYOUTS.get(self.window_count, (3, 3))
@@ -2560,6 +2723,10 @@ class App:
         running = sum(1 for s in self.slots if s.state == STATE_RUNNING)
         assigned = sum(1 for s in self.slots if s.person_id)
         self.counts_var.set(f"人员 {len(self.people)} · 已分配 {assigned} · 运行 {running} / {self.window_count}")
+        if hasattr(self, "side_people_var"):
+            self.side_people_var.set(f"{len(self.people)} 人")
+            self.side_assigned_var.set(f"{assigned} 个")
+            self.side_running_var.set(f"{running} / {self.window_count}")
         self.root.title(f"{APP_NAME} v{APP_VERSION} — 运行 {running}/{self.window_count}")
 
     def _update_action_buttons(self) -> None:
