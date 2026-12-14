@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.3.1"
+APP_VERSION = "5.3.2"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -2013,18 +2013,15 @@ class App:
         self.edge_status_label = ttk.Label(right, text="", style="EdgeOk.TLabel")
         self.edge_status_label.pack(anchor="e", pady=(3, 0))
 
-        # 状态栏、设置区、中间工作区、底部点击区
+        # 状态栏固定；标题固定；标题以下全部放进纵向滚动区。
         self._build_statusbar()
+        self._build_scroll_area()
         self._build_settings()
-        self.vertical_paned = ttk.Panedwindow(self.content, orient=tk.VERTICAL)
-        self.vertical_paned.pack(fill="both", expand=True, padx=16, pady=(0, 6))
-        self.vertical_paned.bind("<ButtonRelease-1>", self._save_vertical_sash, add="+")
-        self.main_paned = ttk.Panedwindow(self.vertical_paned, orient=tk.HORIZONTAL)
-        self.vertical_paned.add(self.main_paned, weight=3)
+        self.main_paned = ttk.Panedwindow(self.scroll_inner, orient=tk.HORIZONTAL)
+        self.main_paned.pack(fill="x", expand=False, padx=16, pady=(0, 6))
         self._build_person_panel()
         self._build_window_panel()
         self._build_bottom_panel()
-        self.root.after(120, self._init_vertical_sash)
         self.root.after(200, self._apply_responsive_layout)
         self.root.bind("<Configure>", self._on_root_configure, add="+")
 
@@ -2173,6 +2170,43 @@ class App:
             font=("Microsoft YaHei UI", 8),
         ).pack(anchor="w", pady=(4, 0))
 
+    def _build_scroll_area(self) -> None:
+        area = tk.Frame(self.content, bg=UI_APP_BG)
+        area.pack(fill="both", expand=True)
+        canvas = tk.Canvas(area, bg=UI_APP_BG, highlightthickness=0, bd=0)
+        sb = ttk.Scrollbar(area, orient="vertical", command=canvas.yview)
+        sb.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        canvas.configure(yscrollcommand=sb.set)
+        self.scroll_canvas = canvas
+        self.scroll_inner = tk.Frame(canvas, bg=UI_APP_BG)
+        self._scroll_window = canvas.create_window((0, 0), window=self.scroll_inner, anchor="nw")
+        self.scroll_inner.bind(
+            "<Configure>",
+            lambda _e: canvas.configure(scrollregion=canvas.bbox("all")),
+        )
+        canvas.bind(
+            "<Configure>",
+            lambda e: canvas.itemconfigure(self._scroll_window, width=e.width),
+        )
+        try:
+            self.root.bind_all("<MouseWheel>", self._on_page_mousewheel, add="+")
+        except Exception:
+            pass
+
+    def _on_page_mousewheel(self, event) -> None:
+        try:
+            widget = self.root.winfo_containing(event.x_root, event.y_root)
+            if widget is None:
+                return
+            name = str(widget)
+            if name.startswith(str(self.sidebar)) or name.startswith(str(self.header_frame)):
+                return
+            step = -3 if event.delta > 0 else 3
+            self.scroll_canvas.yview_scroll(step, "units")
+        except Exception:
+            pass
+
     def _init_vertical_sash(self) -> None:
         try:
             h = self.vertical_paned.winfo_height()
@@ -2229,25 +2263,8 @@ class App:
                 self.header_subtitle.pack(anchor="w", pady=(3, 0))
                 self.url_hint_label.grid()
                 self.header_frame.configure(pady=12)
-            self.root.after(80, self._adjust_sash_for_mode)
         except Exception:
             LOG.exception("自适应布局切换失败")
-
-    def _adjust_sash_for_mode(self) -> None:
-        try:
-            h = self.vertical_paned.winfo_height()
-            if h <= 0:
-                return
-            ratio = float(self.config.get("main_pane_ratio", 0.0) or 0.0)
-            if ratio > 0:
-                pos = int(h * max(0.35, min(0.78, ratio)))
-            else:
-                bottom = 190 if getattr(self, "_compact_mode", False) else 220
-                pos = h - bottom
-            if h > 160:
-                self.vertical_paned.sashpos(0, max(160, min(h - 80, pos)))
-        except Exception:
-            pass
 
     def _set_initial_geometry(self) -> None:
         area = get_work_area()
@@ -2261,7 +2278,7 @@ class App:
 
     def _build_settings(self) -> None:
         self.settings_frame = ttk.LabelFrame(
-            self.content, text=" 预约设置 ", padding=(12, 9), style="Card.TLabelframe"
+            self.scroll_inner, text=" 预约设置 ", padding=(12, 9), style="Card.TLabelframe"
         )
         self.settings_frame.pack(side="top", fill="x", padx=16, pady=(6, 8))
         self.settings_frame.columnconfigure(1, weight=1)
@@ -2471,8 +2488,8 @@ class App:
         self.btn_clear_assign.pack(side="left")
 
     def _build_bottom_panel(self) -> None:
-        self.bottom_frame = ttk.Frame(self.vertical_paned)
-        self.vertical_paned.add(self.bottom_frame, weight=2)
+        self.bottom_frame = ttk.Frame(self.scroll_inner)
+        self.bottom_frame.pack(fill="x", padx=16, pady=(0, 8))
         self.notebook = ttk.Notebook(self.bottom_frame)
         self.notebook.pack(fill="both", expand=True)
 
@@ -2710,6 +2727,7 @@ class App:
         selected = self.selected_person_id
         self._suppress_select = True
         try:
+            self.person_tree.configure(height=max(4, min(12, len(self.people) or 4)))
             self.person_tree.delete(*self.person_tree.get_children())
             shown = 0
             for p in self.people:
@@ -2749,6 +2767,7 @@ class App:
         selected = self.selected_slot
         self._suppress_select = True
         try:
+            self.window_tree.configure(height=max(4, len(self.slots)))
             self.window_tree.delete(*self.window_tree.get_children())
             pmap = self.people_map()
             for slot in self.slots:
