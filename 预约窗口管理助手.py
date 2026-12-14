@@ -89,7 +89,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.2.5"
+APP_VERSION = "5.2.6"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -145,6 +145,85 @@ COLOR_WARN = "#b45309"
 COLOR_ERR = "#b91c1c"
 COLOR_MUTED = "#6b7280"
 COLOR_ACCENT = "#1d4ed8"
+
+# 界面配色（Windows 11 浅色、轻量 Fluent 风格）
+UI_APP_BG = "#f3f4f6"
+UI_SURFACE = "#ffffff"
+UI_SOFT = "#f8fafc"
+UI_BORDER = "#e5e7eb"
+UI_TEXT = "#111827"
+UI_TEXT_MUTED = "#6b7280"
+UI_PRIMARY = "#2563eb"
+UI_PRIMARY_HOVER = "#1d4ed8"
+UI_DANGER = "#dc2626"
+UI_DANGER_HOVER = "#b91c1c"
+UI_SELECT = "#dbeafe"
+UI_HEADER_BG = "#ffffff"
+
+
+def _mix_color(color: str, other: str = "#000000", ratio: float = 0.12) -> str:
+    """简单混色，用于按钮悬停等状态。"""
+    try:
+        a = tuple(int(color[i : i + 2], 16) for i in (1, 3, 5))
+        b = tuple(int(other[i : i + 2], 16) for i in (1, 3, 5))
+        mixed = tuple(int(a[i] * (1 - ratio) + b[i] * ratio) for i in range(3))
+        return "#%02x%02x%02x" % mixed
+    except Exception:
+        return color
+
+
+class AccentButton(tk.Button):
+    """扁平主/危险按钮；兼容 ttk.Button 的 state([...]) 调用。"""
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        *,
+        text: str,
+        command,
+        danger: bool = False,
+        **kwargs,
+    ):
+        base = UI_DANGER if danger else UI_PRIMARY
+        hover = UI_DANGER_HOVER if danger else UI_PRIMARY_HOVER
+        self._base_bg = base
+        self._hover_bg = hover
+        super().__init__(
+            master,
+            text=text,
+            command=command,
+            bg=base,
+            fg="#ffffff",
+            activebackground=hover,
+            activeforeground="#ffffff",
+            disabledforeground="#e5e7eb",
+            relief="flat",
+            bd=0,
+            padx=14,
+            pady=5,
+            cursor="hand2",
+            font=("Microsoft YaHei UI", 9, "bold"),
+            highlightthickness=0,
+            **kwargs,
+        )
+        self.bind("<Enter>", self._on_enter, add="+")
+        self.bind("<Leave>", self._on_leave, add="+")
+
+    def _on_enter(self, _event=None) -> None:
+        if str(self.cget("state")) != "disabled":
+            self.configure(bg=self._hover_bg)
+
+    def _on_leave(self, _event=None) -> None:
+        if str(self.cget("state")) != "disabled":
+            self.configure(bg=self._base_bg)
+
+    def state(self, states) -> None:
+        disabled = any("disabled" in str(s) and not str(s).startswith("!") for s in states)
+        self.configure(state="disabled" if disabled else "normal")
+        if disabled:
+            self.configure(bg="#cbd5e1")
+        else:
+            self.configure(bg=self._base_bg)
 
 # 窗口布局：窗口数 -> (列, 行)
 LAYOUTS = {2: (2, 1), 4: (2, 2), 6: (3, 2), 8: (3, 3), 9: (3, 3)}
@@ -1776,24 +1855,77 @@ class App:
             pass
         base = ("Microsoft YaHei UI", 10)
         style.configure(".", font=base)
-        style.configure("Title.TLabel", font=("Microsoft YaHei UI", 19, "bold"), foreground="#111827")
-        style.configure("Sub.TLabel", font=("Microsoft YaHei UI", 9), foreground=COLOR_MUTED)
-        style.configure("Small.TLabel", font=("Microsoft YaHei UI", 8), foreground=COLOR_MUTED)
-        style.configure("Hint.TLabel", font=("Microsoft YaHei UI", 9), foreground=COLOR_MUTED)
+        style.configure("TFrame", background=UI_SURFACE)
+        style.configure("TLabel", background=UI_SURFACE, foreground=UI_TEXT)
+        style.configure("TCheckbutton", background=UI_SURFACE, foreground=UI_TEXT)
+        style.configure("TRadiobutton", background=UI_SURFACE, foreground=UI_TEXT)
+        style.configure("TButton", font=("Microsoft YaHei UI", 9), padding=(10, 5))
+        style.configure("TEntry", padding=5)
+        style.configure("TCombobox", padding=4)
+        style.configure("TSeparator", background=UI_BORDER)
+        style.configure("TLabelframe", background=UI_SURFACE, bordercolor=UI_BORDER)
+        style.configure("TLabelframe.Label", font=("Microsoft YaHei UI", 9, "bold"), foreground="#374151")
+        style.configure(
+            "Card.TLabelframe",
+            background=UI_SURFACE,
+            bordercolor=UI_BORDER,
+            relief="solid",
+            borderwidth=1,
+            padding=(12, 9),
+        )
+        style.configure(
+            "Card.TLabelframe.Label",
+            font=("Microsoft YaHei UI", 9, "bold"),
+            foreground=UI_TEXT,
+            background=UI_SURFACE,
+        )
+        style.configure("Title.TLabel", font=("Microsoft YaHei UI", 19, "bold"), foreground=UI_TEXT)
+        style.configure("Sub.TLabel", font=("Microsoft YaHei UI", 9), foreground=UI_TEXT_MUTED)
+        style.configure("Small.TLabel", font=("Microsoft YaHei UI", 8), foreground=UI_TEXT_MUTED)
+        style.configure("Hint.TLabel", font=("Microsoft YaHei UI", 9), foreground=UI_TEXT_MUTED)
         style.configure("Field.TLabel", font=("Microsoft YaHei UI", 9, "bold"), foreground="#374151")
-        style.configure("Section.TLabel", font=("Microsoft YaHei UI", 10, "bold"), foreground="#111827")
+        style.configure("Section.TLabel", font=("Microsoft YaHei UI", 10, "bold"), foreground=UI_TEXT)
         style.configure("DialogTitle.TLabel", font=("Microsoft YaHei UI", 12, "bold"))
         style.configure("EdgeOk.TLabel", font=("Microsoft YaHei UI", 9, "bold"), foreground=COLOR_OK)
         style.configure("EdgeBad.TLabel", font=("Microsoft YaHei UI", 9, "bold"), foreground=COLOR_ERR)
         style.configure("EdgeWarn.TLabel", font=("Microsoft YaHei UI", 9, "bold"), foreground=COLOR_WARN)
-        style.configure("Treeview", rowheight=27, font=("Microsoft YaHei UI", 9))
-        style.configure("Treeview.Heading", font=("Microsoft YaHei UI", 9, "bold"))
+        style.configure(
+            "Treeview",
+            rowheight=30,
+            font=("Microsoft YaHei UI", 9),
+            background=UI_SURFACE,
+            fieldbackground=UI_SURFACE,
+            foreground=UI_TEXT,
+            borderwidth=0,
+        )
+        style.configure(
+            "Treeview.Heading",
+            font=("Microsoft YaHei UI", 9, "bold"),
+            background=UI_SOFT,
+            foreground=UI_TEXT,
+            relief="flat",
+            padding=(8, 6),
+        )
+        style.map(
+            "Treeview",
+            background=[("selected", UI_SELECT)],
+            foreground=[("selected", UI_TEXT)],
+        )
+        style.map(
+            "Treeview.Heading",
+            background=[("active", UI_SOFT)],
+        )
         style.configure("Status.TLabel", font=("Microsoft YaHei UI", 9), foreground="#4b5563")
-        style.configure("DetailName.TLabel", font=("Microsoft YaHei UI", 13, "bold"), foreground="#111827")
-        style.configure("DetailValue.TLabel", font=("Microsoft YaHei UI", 10), foreground="#111827")
-        style.configure("Clock.TLabel", font=("Microsoft YaHei UI", 14, "bold"), foreground="#1d4ed8")
-        style.configure("TNotebook.Tab", padding=(14, 5))
-        style.configure("TLabelframe.Label", font=("Microsoft YaHei UI", 9, "bold"), foreground="#374151")
+        style.configure("DetailName.TLabel", font=("Microsoft YaHei UI", 13, "bold"), foreground=UI_TEXT)
+        style.configure("DetailValue.TLabel", font=("Microsoft YaHei UI", 10), foreground=UI_TEXT)
+        style.configure("Clock.TLabel", font=("Microsoft YaHei UI", 14, "bold"), foreground=COLOR_ACCENT)
+        style.configure("TNotebook", background=UI_SURFACE, borderwidth=0)
+        style.configure("TNotebook.Tab", padding=(16, 7), font=("Microsoft YaHei UI", 9, "bold"))
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", UI_SURFACE), ("!selected", UI_SOFT)],
+            foreground=[("selected", UI_PRIMARY), ("!selected", UI_TEXT_MUTED)],
+        )
 
     def _build_ui(self) -> None:
         self.root.title(f"{APP_NAME} v{APP_VERSION}")
@@ -1804,27 +1936,57 @@ class App:
         except Exception:
             pass
         self.root.option_add("*tearOff", False)
+        self.root.configure(bg=UI_APP_BG)
         self.root.minsize(1100, 640)
         self._set_initial_geometry()
 
-        # 顶部标题
-        header = ttk.Frame(self.root, padding=(18, 12, 18, 6))
-        header.pack(side="top", fill="x")
-        left = ttk.Frame(header)
+        # 顶部标题（浅色横幅 + 北京时间胶囊）
+        header = tk.Frame(
+            self.root,
+            bg=UI_HEADER_BG,
+            highlightbackground=UI_BORDER,
+            highlightthickness=1,
+            padx=18,
+            pady=12,
+        )
+        header.pack(side="top", fill="x", padx=16, pady=(12, 8))
+        left = tk.Frame(header, bg=UI_HEADER_BG)
         left.pack(side="left", fill="x", expand=True)
-        ttk.Label(left, text=APP_NAME, style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
+        tk.Label(
+            left,
+            text=APP_NAME,
+            bg=UI_HEADER_BG,
+            fg=UI_TEXT,
+            font=("Microsoft YaHei UI", 20, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
             left,
             text="Edge 多窗口 · 一人一窗 · 共用登录 · 定时同步点击",
-            style="Sub.TLabel",
+            bg=UI_HEADER_BG,
+            fg=UI_TEXT_MUTED,
+            font=("Microsoft YaHei UI", 9),
         ).pack(anchor="w", pady=(3, 0))
-        right = ttk.Frame(header)
+        right = tk.Frame(header, bg=UI_HEADER_BG)
         right.pack(side="right", anchor="ne")
-        clock_line = ttk.Frame(right)
+        clock_line = tk.Frame(right, bg=UI_HEADER_BG)
         clock_line.pack(anchor="e")
-        self.beijing_clock_label = ttk.Label(clock_line, text="北京时间 --:--:--", style="Clock.TLabel")
+        self.beijing_clock_label = tk.Label(
+            clock_line,
+            text="北京时间 --:--:--",
+            bg="#eff6ff",
+            fg=COLOR_ACCENT,
+            font=("Microsoft YaHei UI", 14, "bold"),
+            padx=10,
+            pady=2,
+        )
         self.beijing_clock_label.pack(side="left")
-        self.tz_status_label = ttk.Label(clock_line, text="", style="Small.TLabel")
+        self.tz_status_label = tk.Label(
+            clock_line,
+            text="",
+            bg=UI_HEADER_BG,
+            fg=UI_TEXT_MUTED,
+            font=("Microsoft YaHei UI", 8),
+        )
         self.tz_status_label.pack(side="left", padx=(10, 0), pady=(4, 0))
         self.edge_status_label = ttk.Label(right, text="", style="EdgeOk.TLabel")
         self.edge_status_label.pack(anchor="e", pady=(3, 0))
@@ -1855,7 +2017,9 @@ class App:
         self.root.geometry(f"{width}x{height}+{left}+{top}")
 
     def _build_settings(self) -> None:
-        self.settings_frame = ttk.LabelFrame(self.root, text=" 预约设置 ", padding=(12, 9))
+        self.settings_frame = ttk.LabelFrame(
+            self.root, text=" 预约设置 ", padding=(12, 9), style="Card.TLabelframe"
+        )
         self.settings_frame.pack(side="top", fill="x", padx=16, pady=(6, 8))
         self.settings_frame.columnconfigure(1, weight=1)
         self.settings_frame.columnconfigure(2, weight=0)
@@ -1932,17 +2096,23 @@ class App:
 
         buttons = ttk.Frame(self.settings_frame)
         buttons.grid(row=2, column=3, sticky="e")
-        self.btn_launch_all = ttk.Button(buttons, text="启动全部窗口", command=self._launch_all)
-        self.btn_launch_all.pack(side="left", padx=(0, 6))
+        self.btn_launch_all = AccentButton(
+            buttons, text="启动全部窗口", command=self._launch_all
+        )
+        self.btn_launch_all.pack(side="left", padx=(0, 8))
         self.btn_arrange = ttk.Button(buttons, text="重新排列", command=self._arrange)
-        self.btn_arrange.pack(side="left", padx=(0, 6))
-        self.btn_close_all = ttk.Button(buttons, text="全部关闭", command=self._close_all)
+        self.btn_arrange.pack(side="left", padx=(0, 8))
+        self.btn_close_all = AccentButton(
+            buttons, text="全部关闭", command=self._close_all, danger=True
+        )
         self.btn_close_all.pack(side="left")
 
         self._update_layout_label()
 
     def _build_person_panel(self) -> None:
-        frame = ttk.LabelFrame(self.main_paned, text=" ① 预约人员 ", padding=(8, 6))
+        frame = ttk.LabelFrame(
+            self.main_paned, text=" ① 预约人员 ", padding=(8, 6), style="Card.TLabelframe"
+        )
         self.main_paned.add(frame, weight=2)
 
         toolbar = ttk.Frame(frame)
@@ -1988,6 +2158,8 @@ class App:
         self.person_tree.bind("<<TreeviewSelect>>", self._on_person_select)
         self.person_tree.bind("<Double-1>", lambda _e: self._edit_person())
         self.person_tree.bind("<Button-3>", self._person_tree_menu)
+        self.person_tree.tag_configure("row_even", background=UI_SURFACE)
+        self.person_tree.tag_configure("row_odd", background=UI_SOFT)
 
         footer = ttk.Frame(frame)
         footer.pack(fill="x", pady=(6, 0))
@@ -1997,7 +2169,9 @@ class App:
         self.btn_assign.pack(side="right")
 
     def _build_window_panel(self) -> None:
-        frame = ttk.LabelFrame(self.main_paned, text=" ② 窗口与预约人 ", padding=(8, 6))
+        frame = ttk.LabelFrame(
+            self.main_paned, text=" ② 窗口与预约人 ", padding=(8, 6), style="Card.TLabelframe"
+        )
         self.main_paned.add(frame, weight=3)
 
         toolbar = ttk.Frame(frame)
@@ -2033,6 +2207,8 @@ class App:
         self.window_tree.tag_configure("closing", foreground=COLOR_WARN)
         self.window_tree.tag_configure("error", foreground=COLOR_ERR)
         self.window_tree.tag_configure("closed", foreground=COLOR_MUTED)
+        self.window_tree.tag_configure("row_even", background=UI_SURFACE)
+        self.window_tree.tag_configure("row_odd", background=UI_SOFT)
         self.window_tree.bind("<<TreeviewSelect>>", self._on_window_select)
         self.window_tree.bind("<Double-1>", lambda _e: self._focus_selected_slot())
         self.window_tree.bind("<Button-3>", self._window_tree_menu)
@@ -2160,7 +2336,7 @@ class App:
         ttk.Label(bottom, textvariable=self.click_ready_var, style="Hint.TLabel").pack(
             side="left", padx=(12, 8)
         )
-        self.btn_arm_click = ttk.Button(bottom, text="准备执行", command=self._arm_click)
+        self.btn_arm_click = AccentButton(bottom, text="准备执行", command=self._arm_click)
         self.btn_arm_click.pack(side="left", padx=(0, 6))
         self.btn_cancel_click = ttk.Button(bottom, text="取消", command=self._cancel_click)
         self.btn_cancel_click.pack(side="left")
@@ -2275,6 +2451,7 @@ class App:
                 if query and query not in haystack:
                     continue
                 shown += 1
+                row_tag = "row_even" if shown % 2 else "row_odd"
                 self.person_tree.insert(
                     "",
                     "end",
@@ -2285,6 +2462,7 @@ class App:
                         mask_id(p.get("id_number", "")),
                         mask_note(p.get("note", "")),
                     ),
+                    tags=(row_tag,),
                 )
             if selected and self.person_tree.exists(f"p_{selected}"):
                 self.person_tree.selection_set(f"p_{selected}")
@@ -2312,7 +2490,10 @@ class App:
                     "end",
                     iid=f"w_{slot.index}",
                     values=self._window_row_values(slot, person),
-                    tags=(self._state_tag(slot.state),),
+                    tags=(
+                        self._state_tag(slot.state),
+                        "row_even" if slot.index % 2 == 0 else "row_odd",
+                    ),
                 )
             if selected is not None and self.window_tree.exists(f"w_{selected}"):
                 self.window_tree.selection_set(f"w_{selected}")
@@ -2364,7 +2545,14 @@ class App:
         slot = self.slots[idx]
         person = self.person_for_slot(idx)
         try:
-            self.window_tree.item(f"w_{idx}", values=self._window_row_values(slot, person), tags=(self._state_tag(slot.state),))
+            self.window_tree.item(
+                f"w_{idx}",
+                values=self._window_row_values(slot, person),
+                tags=(
+                    self._state_tag(slot.state),
+                    "row_even" if slot.index % 2 == 0 else "row_odd",
+                ),
+            )
         except Exception:
             pass
 
