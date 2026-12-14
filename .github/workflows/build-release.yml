@@ -37,6 +37,23 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
           Write-Host "Version: $v"
 
+      - name: Read changelog section
+        id: changelog
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $text = Get-Content "CHANGELOG.md" -Raw -Encoding UTF8
+          $pattern = "(?ms)^##\s+v" + [regex]::Escape($version) + "\b[^\r\n]*\r?\n(.*?)(?=^##\s|\z)"
+          $m = [regex]::Match($text, $pattern)
+          if ($m.Success) {
+            $body = $m.Groups[1].Value.Trim()
+          } else {
+            $body = "没有在 CHANGELOG.md 找到 v$version 的说明。"
+          }
+          "body<<CHANGELOG_BODY" >> $env:GITHUB_OUTPUT
+          $body >> $env:GITHUB_OUTPUT
+          "CHANGELOG_BODY" >> $env:GITHUB_OUTPUT
+
       - name: Build EXE
         shell: pwsh
         run: |
@@ -85,6 +102,6 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: v${{ steps.version.outputs.version }}
-          generate_release_notes: true
+          body: ${{ steps.changelog.outputs.body }}
           files: release/yuyue-window-manager_v${{ steps.version.outputs.version }}_portable.zip
           fail_on_unmatched_files: true
