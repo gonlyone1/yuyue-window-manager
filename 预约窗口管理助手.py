@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.3.0"
+APP_VERSION = "5.3.1"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -1733,6 +1733,7 @@ class App:
             "close_on_exit": False,
             "show_sensitive": False,
             "welcome_seen": False,
+            "main_pane_ratio": 0.0,
             "click": {
                 "x": None,
                 "y": None,
@@ -1978,13 +1979,15 @@ class App:
             fg=UI_TEXT,
             font=("Microsoft YaHei UI", 20, "bold"),
         ).pack(anchor="w")
-        tk.Label(
+        self.header_frame = header
+        self.header_subtitle = tk.Label(
             left,
             text="Edge 多窗口 · 一人一窗 · 共用登录 · 定时同步点击",
             bg=UI_HEADER_BG,
             fg=UI_TEXT_MUTED,
             font=("Microsoft YaHei UI", 9),
-        ).pack(anchor="w", pady=(3, 0))
+        )
+        self.header_subtitle.pack(anchor="w", pady=(3, 0))
         right = tk.Frame(header, bg=UI_HEADER_BG)
         right.pack(side="right", anchor="ne")
         clock_line = tk.Frame(right, bg=UI_HEADER_BG)
@@ -2010,16 +2013,20 @@ class App:
         self.edge_status_label = ttk.Label(right, text="", style="EdgeOk.TLabel")
         self.edge_status_label.pack(anchor="e", pady=(3, 0))
 
-        # 状态栏、底部辅助区先占住底部，再排上方内容
+        # 状态栏、设置区、中间工作区、底部点击区
         self._build_statusbar()
-        self._build_bottom_panel()
         self._build_settings()
-
-        # 中间左右分栏
-        self.main_paned = ttk.Panedwindow(self.content, orient=tk.HORIZONTAL)
-        self.main_paned.pack(side="top", fill="both", expand=True, padx=16, pady=(0, 6))
+        self.vertical_paned = ttk.Panedwindow(self.content, orient=tk.VERTICAL)
+        self.vertical_paned.pack(fill="both", expand=True, padx=16, pady=(0, 6))
+        self.vertical_paned.bind("<ButtonRelease-1>", self._save_vertical_sash, add="+")
+        self.main_paned = ttk.Panedwindow(self.vertical_paned, orient=tk.HORIZONTAL)
+        self.vertical_paned.add(self.main_paned, weight=3)
         self._build_person_panel()
         self._build_window_panel()
+        self._build_bottom_panel()
+        self.root.after(120, self._init_vertical_sash)
+        self.root.after(200, self._apply_responsive_layout)
+        self.root.bind("<Configure>", self._on_root_configure, add="+")
 
         # 菜单依赖设置区的变量，最后创建
         self._build_menu()
@@ -2166,12 +2173,88 @@ class App:
             font=("Microsoft YaHei UI", 8),
         ).pack(anchor="w", pady=(4, 0))
 
+    def _init_vertical_sash(self) -> None:
+        try:
+            h = self.vertical_paned.winfo_height()
+            if h <= 0:
+                return
+            ratio = float(self.config.get("main_pane_ratio", 0.0) or 0.0)
+            if ratio > 0:
+                ratio = max(0.35, min(0.78, ratio))
+                self.vertical_paned.sashpos(0, max(160, int(h * ratio)))
+            else:
+                bottom = min(240, max(200, int(h * 0.40)))
+                self.vertical_paned.sashpos(0, max(160, h - bottom))
+        except Exception:
+            pass
+
+    def _save_vertical_sash(self, _event=None) -> None:
+        try:
+            h = self.vertical_paned.winfo_height()
+            if h <= 80:
+                return
+            ratio = max(0.35, min(0.78, self.vertical_paned.sashpos(0) / h))
+            self.config["main_pane_ratio"] = round(ratio, 3)
+            self._save_config()
+        except Exception:
+            pass
+
+    def _on_root_configure(self, event=None) -> None:
+        if event is not None and event.widget is not self.root:
+            return
+        pending = getattr(self, "_responsive_after", None)
+        if pending:
+            try:
+                self.root.after_cancel(pending)
+            except Exception:
+                pass
+        self._responsive_after = self.root.after(150, self._apply_responsive_layout)
+
+    def _apply_responsive_layout(self) -> None:
+        self._responsive_after = None
+        try:
+            height = self.root.winfo_height()
+        except Exception:
+            return
+        compact = height < 760
+        if compact == getattr(self, "_compact_mode", None):
+            return
+        self._compact_mode = compact
+        try:
+            if compact:
+                self.header_subtitle.pack_forget()
+                self.url_hint_label.grid_remove()
+                self.header_frame.configure(pady=8)
+            else:
+                self.header_subtitle.pack(anchor="w", pady=(3, 0))
+                self.url_hint_label.grid()
+                self.header_frame.configure(pady=12)
+            self.root.after(80, self._adjust_sash_for_mode)
+        except Exception:
+            LOG.exception("自适应布局切换失败")
+
+    def _adjust_sash_for_mode(self) -> None:
+        try:
+            h = self.vertical_paned.winfo_height()
+            if h <= 0:
+                return
+            ratio = float(self.config.get("main_pane_ratio", 0.0) or 0.0)
+            if ratio > 0:
+                pos = int(h * max(0.35, min(0.78, ratio)))
+            else:
+                bottom = 190 if getattr(self, "_compact_mode", False) else 220
+                pos = h - bottom
+            if h > 160:
+                self.vertical_paned.sashpos(0, max(160, min(h - 80, pos)))
+        except Exception:
+            pass
+
     def _set_initial_geometry(self) -> None:
         area = get_work_area()
         x, y, w, h = area
         # 预留标题栏和边框空间，避免窗口底部被任务栏遮住
         width = min(1380, max(1180, w - 90))
-        height = min(840, max(680, h - 80))
+        height = min(920, max(680, h - 50))
         left = x + max(0, (w - width) // 2)
         top = y + max(0, (h - height - 60) // 2)
         self.root.geometry(f"{width}x{height}+{left}+{top}")
@@ -2194,11 +2277,12 @@ class App:
         ttk.Button(self.settings_frame, text="粘贴", width=6, command=self._paste_url).grid(
             row=0, column=3, sticky="e", padx=(8, 0)
         )
-        ttk.Label(
+        self.url_hint_label = ttk.Label(
             self.settings_frame,
             text="请粘贴银行预约页面的完整网址（https:// 开头）；所有窗口都会打开这个页面。",
             style="Hint.TLabel",
-        ).grid(row=1, column=1, columnspan=3, sticky="w", pady=(0, 6))
+        )
+        self.url_hint_label.grid(row=1, column=1, columnspan=3, sticky="w", pady=(0, 6))
 
         controls = ttk.Frame(self.settings_frame)
         controls.grid(row=2, column=0, columnspan=2, sticky="w")
@@ -2387,9 +2471,8 @@ class App:
         self.btn_clear_assign.pack(side="left")
 
     def _build_bottom_panel(self) -> None:
-        self.bottom_frame = ttk.Frame(self.content, height=274)
-        self.bottom_frame.pack(side="bottom", fill="x", padx=16, pady=(0, 6))
-        self.bottom_frame.pack_propagate(False)
+        self.bottom_frame = ttk.Frame(self.vertical_paned)
+        self.vertical_paned.add(self.bottom_frame, weight=2)
         self.notebook = ttk.Notebook(self.bottom_frame)
         self.notebook.pack(fill="both", expand=True)
 
@@ -2469,34 +2552,24 @@ class App:
         )
         ttk.Label(time_row, text="倒计时", style="Field.TLabel").pack(side="left")
         ttk.Label(time_row, textvariable=self.countdown_var, style="Clock.TLabel").pack(
-            side="left", padx=(6, 0)
+            side="left", padx=(6, 10)
         )
-
-        ttk.Label(parent, text="触发方式", style="Field.TLabel").grid(
-            row=2, column=0, sticky="w", pady=3
-        )
-        trigger_row = ttk.Frame(parent)
-        trigger_row.grid(row=2, column=1, columnspan=5, sticky="w", pady=3)
+        ttk.Label(time_row, text="触发方式", style="Field.TLabel").pack(side="left")
         self.trigger_mode_combo = ttk.Combobox(
-            trigger_row,
+            time_row,
             textvariable=self.trigger_mode_var,
             values=tuple(TRIGGER_MODE_LABELS.values()),
-            width=24,
+            width=22,
             state="readonly",
         )
-        self.trigger_mode_combo.pack(side="left")
+        self.trigger_mode_combo.pack(side="left", padx=(6, 0))
         self.trigger_mode_combo.bind("<<ComboboxSelected>>", self._on_trigger_mode_changed)
-        ttk.Label(
-            trigger_row,
-            text="就绪触发：到目标时间后按钮可用才点击；超时 8 秒。仅 CDP 模式。",
-            style="Hint.TLabel",
-        ).pack(side="left", padx=(10, 0))
 
         ttk.Label(parent, text="点击位置（页面坐标）", style="Field.TLabel").grid(
-            row=3, column=0, sticky="w", pady=3
+            row=2, column=0, sticky="w", pady=3
         )
         point_row = ttk.Frame(parent)
-        point_row.grid(row=3, column=1, columnspan=5, sticky="w", pady=3)
+        point_row.grid(row=2, column=1, columnspan=5, sticky="w", pady=3)
         ttk.Label(point_row, text="X", style="Hint.TLabel").pack(side="left")
         ttk.Entry(point_row, textvariable=self.click_x_var, width=6).pack(side="left", padx=(3, 6))
         ttk.Label(point_row, text="Y", style="Hint.TLabel").pack(side="left")
@@ -2510,7 +2583,7 @@ class App:
         )
 
         bottom = ttk.Frame(parent)
-        bottom.grid(row=4, column=0, columnspan=6, sticky="ew", pady=(4, 2))
+        bottom.grid(row=3, column=0, columnspan=6, sticky="ew", pady=(4, 2))
         ttk.Checkbutton(
             bottom,
             text="我已手动填好信息，页面停在目标状态",
@@ -2524,7 +2597,8 @@ class App:
         self.btn_cancel_click = ttk.Button(bottom, text="取消", command=self._cancel_click)
         self.btn_cancel_click.pack(side="left")
 
-        ttk.Label(
+        # 长说明保留在 README/使用说明中；主界面不再占用底部高度。
+        self.click_note_label = ttk.Label(
             parent,
             text=(
                 "说明：到点只向每个窗口发送一次真实左键点击；不填写、不自动提交其他内容。"
@@ -2532,7 +2606,7 @@ class App:
             ),
             style="Hint.TLabel",
             wraplength=1080,
-        ).grid(row=5, column=0, columnspan=6, sticky="w", pady=(4, 0))
+        )
 
     def _build_statusbar(self) -> None:
         bar = ttk.Frame(self.content, padding=(16, 4, 16, 4))
