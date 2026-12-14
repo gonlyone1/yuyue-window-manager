@@ -89,7 +89,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.2.8"
+APP_VERSION = "5.2.9"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -5642,14 +5642,20 @@ class App:
             return
         except Exception:
             pass
-        # 某些 Windows/权限组合下 os.startfile 会被拒绝，直接交给资源管理器。
+        # 不再拉起 explorer.exe：部分机器的数据目录 ACL 会让 explorer 启动失败。
+        # 退化为复制路径，用户可直接粘贴到资源管理器地址栏。
         try:
-            subprocess.Popen(
-                ["explorer.exe", str(path)],
-                creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-            )
-        except Exception as exc:
-            messagebox.showerror("打开失败", f"无法打开：\n{path}\n\n{exc}", parent=self.root)
+            self.root.clipboard_clear()
+            self.root.clipboard_append(str(path))
+        except Exception:
+            pass
+        messagebox.showinfo(
+            "路径已复制",
+            f"无法自动打开：\n{path}\n\n"
+            "路径已经复制到剪贴板。\n"
+            "请打开资源管理器，把路径粘贴到地址栏后回车。",
+            parent=self.root,
+        )
 
     def _open_readme(self) -> None:
         if README_FILE.exists():

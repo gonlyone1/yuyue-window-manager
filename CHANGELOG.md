@@ -1,5 +1,11 @@
 # 版本记录
 
+## v5.2.9
+
+- 移除 explorer.exe 回退，避免数据目录 ACL 导致 explorer 0xC0000142。
+- 自动打开失败时复制路径到剪贴板并提示手动粘贴。
+
+
 ## v5.2.8
 
 - 修复“打开数据目录”报 WinError 5：已存在目录不再重复 mkdir，os.startfile 失败时回退 explorer.exe。
