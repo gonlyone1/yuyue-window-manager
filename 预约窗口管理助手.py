@@ -77,6 +77,7 @@ from normal_window import (
 from timed_click import (
     BEIJING_TZ,
     ClickParticipant,
+    ReadyClickJob,
     TimedClickJob,
     beijing_now,
     beijing_text,
@@ -89,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.2.9"
+APP_VERSION = "5.3.0"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -243,6 +244,11 @@ EDGE_MODE_LABELS = {
     EDGE_MODE_NORMAL: "普通窗口（无调试端口）",
 }
 EDGE_MODE_BY_LABEL = {v: k for k, v in EDGE_MODE_LABELS.items()}
+TRIGGER_MODE_LABELS = {
+    "time": "定时点击（到点）",
+    "ready": "页面就绪触发（CDP）",
+}
+TRIGGER_MODE_BY_LABEL = {v: k for k, v in TRIGGER_MODE_LABELS.items()}
 
 # Windows API
 user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -1738,6 +1744,7 @@ class App:
                 "scroll_x": 0,
                 "scroll_y": 0,
                 "mode": "",
+                "trigger_mode": "time",
             },
         }
         for k, v in default.items():
@@ -2380,7 +2387,7 @@ class App:
         self.btn_clear_assign.pack(side="left")
 
     def _build_bottom_panel(self) -> None:
-        self.bottom_frame = ttk.Frame(self.content, height=240)
+        self.bottom_frame = ttk.Frame(self.content, height=274)
         self.bottom_frame.pack(side="bottom", fill="x", padx=16, pady=(0, 6))
         self.bottom_frame.pack_propagate(False)
         self.notebook = ttk.Notebook(self.bottom_frame)
@@ -2438,6 +2445,9 @@ class App:
         self.countdown_var = tk.StringVar(value="未准备")
         self.click_status_var = tk.StringVar(value="先手动填好各窗口，再取点、设时、准备执行。")
         self.confirm_filled_var = tk.BooleanVar(value=False)
+        self.trigger_mode_var = tk.StringVar(
+            value=TRIGGER_MODE_LABELS.get(str(click_cfg.get("trigger_mode", "time") or "time"), TRIGGER_MODE_LABELS["time"])
+        )
 
         top = ttk.Frame(parent)
         top.grid(row=0, column=0, columnspan=6, sticky="ew")
@@ -2462,11 +2472,31 @@ class App:
             side="left", padx=(6, 0)
         )
 
-        ttk.Label(parent, text="点击位置（页面坐标）", style="Field.TLabel").grid(
+        ttk.Label(parent, text="触发方式", style="Field.TLabel").grid(
             row=2, column=0, sticky="w", pady=3
         )
+        trigger_row = ttk.Frame(parent)
+        trigger_row.grid(row=2, column=1, columnspan=5, sticky="w", pady=3)
+        self.trigger_mode_combo = ttk.Combobox(
+            trigger_row,
+            textvariable=self.trigger_mode_var,
+            values=tuple(TRIGGER_MODE_LABELS.values()),
+            width=24,
+            state="readonly",
+        )
+        self.trigger_mode_combo.pack(side="left")
+        self.trigger_mode_combo.bind("<<ComboboxSelected>>", self._on_trigger_mode_changed)
+        ttk.Label(
+            trigger_row,
+            text="就绪触发：到目标时间后按钮可用才点击；超时 8 秒。仅 CDP 模式。",
+            style="Hint.TLabel",
+        ).pack(side="left", padx=(10, 0))
+
+        ttk.Label(parent, text="点击位置（页面坐标）", style="Field.TLabel").grid(
+            row=3, column=0, sticky="w", pady=3
+        )
         point_row = ttk.Frame(parent)
-        point_row.grid(row=2, column=1, columnspan=5, sticky="w", pady=3)
+        point_row.grid(row=3, column=1, columnspan=5, sticky="w", pady=3)
         ttk.Label(point_row, text="X", style="Hint.TLabel").pack(side="left")
         ttk.Entry(point_row, textvariable=self.click_x_var, width=6).pack(side="left", padx=(3, 6))
         ttk.Label(point_row, text="Y", style="Hint.TLabel").pack(side="left")
@@ -2480,7 +2510,7 @@ class App:
         )
 
         bottom = ttk.Frame(parent)
-        bottom.grid(row=3, column=0, columnspan=6, sticky="ew", pady=(4, 2))
+        bottom.grid(row=4, column=0, columnspan=6, sticky="ew", pady=(4, 2))
         ttk.Checkbutton(
             bottom,
             text="我已手动填好信息，页面停在目标状态",
@@ -2502,7 +2532,7 @@ class App:
             ),
             style="Hint.TLabel",
             wraplength=1080,
-        ).grid(row=4, column=0, columnspan=6, sticky="w", pady=(4, 0))
+        ).grid(row=5, column=0, columnspan=6, sticky="w", pady=(4, 0))
 
     def _build_statusbar(self) -> None:
         bar = ttk.Frame(self.content, padding=(16, 4, 16, 4))
@@ -2526,6 +2556,7 @@ class App:
 
         tools_menu = tk.Menu(menubar, tearoff=False)
         tools_menu.add_command(label="重新检测 Edge", command=self._redetect_edge)
+        tools_menu.add_command(label="环境自检…", command=self._show_environment_check)
         tools_menu.add_command(label="手动选择 Edge 程序…", command=self._choose_edge)
         tools_menu.add_command(label="Edge 调试诊断…", command=self._show_edge_diagnosis)
         tools_menu.add_separator()
@@ -2783,6 +2814,8 @@ class App:
         if hasattr(self, "edge_mode_combo"):
             self.edge_mode_combo.state(["disabled"] if busy else ["!disabled"])
             self.compat_gpu_chk.state(["disabled"] if busy else ["!disabled"])
+        if hasattr(self, "trigger_mode_combo"):
+            self.trigger_mode_combo.state(["disabled"] if busy else ["!disabled"])
         self._update_action_buttons()
         if hasattr(self, "btn_arm_click"):
             self._update_click_buttons()
@@ -2824,10 +2857,26 @@ class App:
         self.click_status_var.set("已设为 1 分钟后，请确认页面已经填好并取点。")
         self._save_click_target_time()
 
+    def _trigger_mode(self) -> str:
+        return TRIGGER_MODE_BY_LABEL.get(self.trigger_mode_var.get().strip(), "time")
+
+    def _on_trigger_mode_changed(self, _event: Any = None) -> None:
+        try:
+            cfg = self.config.setdefault("click", {})
+            cfg["trigger_mode"] = self._trigger_mode()
+            self._save_config()
+            if self._trigger_mode() == "ready":
+                self._set_status("页面就绪触发：目标时间后按钮可用立即点击；仅 CDP 模式。")
+            else:
+                self._set_status("定时点击：到目标时间点击一次。")
+        except Exception:
+            LOG.exception("保存触发方式失败")
+
     def _save_click_target_time(self) -> None:
         try:
             cfg = self.config.setdefault("click", {})
             cfg["target_time"] = self.target_time_var.get().strip()
+            cfg["trigger_mode"] = self._trigger_mode()
             self._save_config()
         except Exception:
             LOG.exception("保存执行时间失败")
@@ -2862,6 +2911,7 @@ class App:
         cfg["target_sig"] = element_signature(desc)
         cfg["target_time"] = self.target_time_var.get().strip()
         cfg["mode"] = "cdp"
+        cfg["trigger_mode"] = self._trigger_mode()
         self._save_config()
 
     def _reset_click_point(self, reason: str = "") -> None:
@@ -3029,7 +3079,7 @@ class App:
         self.click_status_var.set(f"已在 {ok}/{len(slots)} 个窗口显示红点（约 2.5 秒）。")
         self._set_status(self.click_status_var.get())
 
-    def _collect_participants(self) -> tuple[list[ClickParticipant], list[str]]:
+    def _collect_participants(self, check_target: bool = True) -> tuple[list[ClickParticipant], list[str]]:
         coords = self._click_coords()
         if not coords:
             return [], ["还没有设置点击坐标"]
@@ -3067,6 +3117,9 @@ class App:
                 scroll=scroll,
                 url=expected_url,
             )
+            if not check_target:
+                participants.append(part)
+                continue
             issues, state, desc = precheck_participant(part)
             if state:
                 host = (urlparse(str(state.get("url", ""))).hostname or "").lower()
@@ -3111,9 +3164,18 @@ class App:
             messagebox.showwarning("缺少坐标", "请先“从窗口截图取点”，或手动填写 X/Y。", parent=self.root)
             return
         if self.edge_mode == EDGE_MODE_NORMAL:
+            if self._trigger_mode() == "ready":
+                messagebox.showwarning(
+                    "普通模式不支持就绪触发",
+                    "页面就绪触发需要读取页面 DOM，只能在“共用模式”或“独立配置”下使用。\n"
+                    "请切换 Edge 登录方式，或把触发方式改回“定时点击（到点）”。",
+                    parent=self.root,
+                )
+                return
             self._arm_normal_click(target, remain)
             return
-        participants, errors = self._collect_participants()
+        trigger_mode = self._trigger_mode()
+        participants, errors = self._collect_participants(check_target=(trigger_mode != "ready"))
         if not participants:
             messagebox.showerror(
                 "没有可执行窗口",
@@ -3131,12 +3193,18 @@ class App:
             ):
                 return
         x, y = self._click_coords() or (0, 0)
+        mode_text = (
+            "页面就绪触发（目标时间后按钮可用即点击，超时 8 秒）"
+            if trigger_mode == "ready"
+            else "定时点击（到目标时间点击一次）"
+        )
         if not messagebox.askyesno(
             "确认定时点击",
+            f"触发方式：{mode_text}\n"
             f"执行时间（北京时间）：{beijing_text(target, millis=True)}\n"
             f"点击位置：X={x}  Y={y}\n"
             f"参与窗口：{len(participants)} 个\n\n"
-            "到点后每个窗口会真实点击一次，可能直接提交预约。\n"
+            "每个窗口会真实点击一次，可能直接提交预约。\n"
             "确定准备执行吗？",
             parent=self.root,
         ):
@@ -3145,13 +3213,27 @@ class App:
         for part in participants:
             self.slots[part.slot_index].click_state = "就绪"
             self._update_window_row(part.slot_index)
-        job = TimedClickJob(participants, target, self.event_queue, LOG)
+        job = (
+            ReadyClickJob(participants, target, self.event_queue, LOG)
+            if trigger_mode == "ready"
+            else TimedClickJob(participants, target, self.event_queue, LOG)
+        )
         self.armed_job = job
         self.armed = True
         self._set_armed(True)
         self.countdown_var.set(format_countdown(remain))
-        self.click_status_var.set(f"已准备，等待 {beijing_text(target, millis=True)}")
-        self._set_status(f"定时点击已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口")
+        if trigger_mode == "ready":
+            self.click_status_var.set(
+                f"已准备，{beijing_text(target, millis=True)} 后按钮就绪即点击"
+            )
+            self._set_status(
+                f"页面就绪触发已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口"
+            )
+        else:
+            self.click_status_var.set(f"已准备，等待 {beijing_text(target, millis=True)}")
+            self._set_status(
+                f"定时点击已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口"
+            )
         job.start()
 
     def _collect_normal_participants(
@@ -3273,6 +3355,8 @@ class App:
         if hasattr(self, "edge_mode_combo"):
             self.edge_mode_combo.state(["disabled"] if active else ["!disabled"])
             self.compat_gpu_chk.state(["disabled"] if active else ["!disabled"])
+        if hasattr(self, "trigger_mode_combo"):
+            self.trigger_mode_combo.state(["disabled"] if active else ["!disabled"])
         self._update_action_buttons()
         self._refresh_click_ready()
 
@@ -5671,6 +5755,149 @@ class App:
             "验证码、短信验证和最终提交请本人操作。",
             parent=self.root,
         )
+
+    def _open_windows_apps(self) -> None:
+        try:
+            os.startfile("ms-settings:appsfeatures")  # type: ignore[attr-defined]
+            return
+        except Exception:
+            pass
+        try:
+            subprocess.Popen(
+                ["cmd.exe", "/c", "start", "", "ms-settings:appsfeatures"],
+                creationflags=CREATE_NO_WINDOW,
+            )
+        except Exception as exc:
+            messagebox.showinfo(
+                "请手动打开",
+                "无法自动打开 Windows 应用设置。\n\n"
+                "请按 Win+I → 应用 → 安装的应用 → Microsoft Edge → 修改 → 修复。\n"
+                f"\n{exc}",
+                parent=self.root,
+            )
+
+    def _environment_report(self) -> str:
+        lines: list[str] = []
+        edge_ok = bool(self.edge_path and Path(self.edge_path).is_file())
+        lines.append("预约窗口管理助手 环境自检")
+        lines.append("=" * 38)
+        lines.append(f"版本：v{APP_VERSION}")
+        lines.append(f"Edge：{self.edge_path or '未找到'}")
+        lines.append(f"Edge 状态：{'正常' if edge_ok else '未找到，请重新检测/手动选择'}")
+        lines.append(f"Edge 登录方式：{EDGE_MODE_LABELS.get(self.edge_mode, self.edge_mode)}")
+        lines.append(
+            f"点击触发方式：{TRIGGER_MODE_LABELS.get(self._trigger_mode(), self._trigger_mode())}"
+        )
+        lines.append(f"窗口数量：{self.window_count}；人员：{len(self.people)}")
+        lines.append(f"兼容模式（禁用 GPU/no-sandbox）：{'开' if self.compat_disable_gpu else '关'}")
+        security = getattr(self, "security_software", [])
+        lines.append(f"安全软件：{'、'.join(security) if security else '未检测到'}")
+        if security and self.edge_mode != EDGE_MODE_NORMAL:
+            lines.append("  提示：安全软件可能拦截 Edge 调试端口，必要时用普通模式或放行。")
+        try:
+            area = get_work_area()
+            lines.append(f"屏幕工作区：{area[2]}×{area[3]}（150% 缩放按物理/逻辑由系统处理）")
+            lines.append(f"程序缩放比例：{self.root.winfo_fpixels('1i') / 96:.2f}x")
+        except Exception:
+            pass
+        lines.append(f"数据目录：{DATA_DIR}")
+        lines.append(f"数据目录可写：{'是' if os.access(DATA_DIR, os.W_OK) else '否'}")
+        shared_copied = (SHARED_PROFILE_ROOT / ".copied").exists()
+        lines.append(f"共享登录副本：{'已创建' if shared_copied else '未创建'}")
+        port_file = SHARED_PROFILE_ROOT / "DevToolsActivePort"
+        lines.append(f"共享配置 DevToolsActivePort：{'有（Edge 可能正在运行）' if port_file.exists() else '没有'}")
+        try:
+            usage = shutil.disk_usage(str(BASE_DIR))
+            free_gb = usage.free / 1024**3
+            lines.append(f"程序盘可用空间：{free_gb:.1f} GB")
+            if free_gb < 1.0:
+                lines.append("  提示：磁盘空间不足 1GB，可能影响 Edge 和便携包。")
+        except Exception:
+            pass
+        try:
+            count = sum(1 for n in _process_names_snapshot() if n == "msedge.exe")
+            lines.append(f"当前 Edge 进程数：{count}")
+        except Exception:
+            pass
+        lines.append("")
+        lines.append("建议检查顺序：")
+        lines.append("1. Edge 是否安装、是否能打开网页；")
+        lines.append("2. 工具 → Edge 调试诊断，确认端口可用；")
+        lines.append("3. 火绒/360 是否拦截调试端口；")
+        lines.append("4. 修复 Edge：Win+I → 应用 → Microsoft Edge → 修改 → 修复；")
+        lines.append("5. 共享登录异常：关闭 Edge 后删除 data\\Edge共享配置，再启动。")
+        return "\n".join(lines)
+
+    def _show_environment_check(self) -> None:
+        if self.armed or self.busy:
+            messagebox.showinfo("请稍后", "请先取消定时点击或等待启动结束，再做环境自检。", parent=self.root)
+            return
+        report = self._environment_report()
+        win = tk.Toplevel(self.root)
+        win.title("环境自检与 Edge 修复")
+        win.transient(self.root)
+        win.geometry("820x560")
+        win.configure(bg=UI_APP_BG)
+        win.minsize(680, 420)
+
+        header = tk.Frame(win, bg=UI_SURFACE, padx=16, pady=12)
+        header.pack(fill="x")
+        tk.Label(
+            header,
+            text="环境自检",
+            bg=UI_SURFACE,
+            fg=UI_TEXT,
+            font=("Microsoft YaHei UI", 14, "bold"),
+        ).pack(anchor="w")
+        tk.Label(
+            header,
+            text="不会自动修改系统设置；修复 Edge 会打开 Windows 应用设置。",
+            bg=UI_SURFACE,
+            fg=UI_TEXT_MUTED,
+            font=("Microsoft YaHei UI", 9),
+        ).pack(anchor="w", pady=(4, 0))
+
+        text_frame = tk.Frame(win, bg=UI_SURFACE)
+        text_frame.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+        text = tk.Text(
+            text_frame,
+            wrap="word",
+            font=("Microsoft YaHei UI", 9),
+            bg=UI_SURFACE,
+            fg=UI_TEXT,
+            relief="flat",
+            padx=10,
+            pady=8,
+        )
+        text.pack(side="left", fill="both", expand=True)
+        sb = ttk.Scrollbar(text_frame, orient="vertical", command=text.yview)
+        sb.pack(side="right", fill="y")
+        text.configure(yscrollcommand=sb.set)
+        text.insert("1.0", report)
+        text.configure(state="disabled")
+
+        buttons = tk.Frame(win, bg=UI_APP_BG)
+        buttons.pack(fill="x", padx=12, pady=(0, 12))
+
+        def copy_report() -> None:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(report)
+                self._set_status("环境自检报告已复制。")
+            except Exception:
+                pass
+
+        ttk.Button(buttons, text="重新检测", command=lambda: (win.destroy(), self._show_environment_check())).pack(
+            side="left", padx=(0, 6)
+        )
+        ttk.Button(buttons, text="Edge 调试诊断", command=self._show_edge_diagnosis).pack(
+            side="left", padx=(0, 6)
+        )
+        ttk.Button(buttons, text="修复 Edge（应用设置）", command=self._open_windows_apps).pack(
+            side="left", padx=(0, 6)
+        )
+        ttk.Button(buttons, text="复制报告", command=copy_report).pack(side="left", padx=(0, 6))
+        ttk.Button(buttons, text="关闭", command=win.destroy).pack(side="right")
 
     def _show_edge_diagnosis(self) -> None:
         if self.armed:

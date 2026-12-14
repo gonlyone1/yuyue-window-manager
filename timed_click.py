@@ -196,6 +196,214 @@ def precheck_participant(p: ClickParticipant) -> tuple[list[str], dict, dict]:
     return problems, state, desc
 
 
+class ReadyClickJob:
+    """页面就绪触发：目标时间后轮询按钮，全部/部分就绪再点击。"""
+
+    def __init__(
+        self,
+        participants: list[ClickParticipant],
+        target_dt: datetime,
+        event_queue: queue.Queue,
+        logger: Optional[logging.Logger] = None,
+        ready_timeout: float = 8.0,
+        monitor_lead: float = 10.0,
+    ):
+        self.participants = list(participants)
+        self.target_dt = target_dt
+        self.target_epoch = target_dt.timestamp()
+        self.target_text = beijing_text(target_dt, millis=True) + "（页面就绪触发）"
+        self.event_queue = event_queue
+        self.logger = logger or logging.getLogger("yuyue")
+        self.ready_timeout = float(ready_timeout)
+        self.monitor_lead = float(monitor_lead)
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._fired = False
+        self._done = False
+        self.results: dict[int, ClickResult] = {}
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._run, name="ready-click", daemon=True)
+        self._thread.start()
+
+    def cancel(self, reason: str = "用户取消") -> bool:
+        if self._fired:
+            return False
+        self._stop.set()
+        self._emit("click_cancelled", reason)
+        return True
+
+    def _emit(self, kind: str, *args: Any) -> None:
+        try:
+            self.event_queue.put((kind, *args))
+        except Exception:
+            pass
+
+    def _log(self, level: int, msg: str, *args: Any) -> None:
+        try:
+            self.logger.log(level, msg, *args)
+        except Exception:
+            pass
+
+    def _check_ready(self, p: ClickParticipant) -> tuple[bool, str]:
+        try:
+            if p.scroll:
+                p.page.evaluate(
+                    f"window.scrollTo({float(p.scroll[0])}, {float(p.scroll[1])});'ok'",
+                    timeout=1.5,
+                )
+            info = p.page.target_ready(p.x, p.y, p.target_sig, timeout=1.5)
+            return bool(info.get("ready")), str(info.get("reason", ""))
+        except Exception as exc:
+            return False, str(exc)
+
+    def _run(self) -> None:
+        _set_awake(True)
+        try:
+            self._emit("click_armed", self.target_text)
+            self._log(
+                logging.INFO,
+                "页面就绪触发已准备：%s，%d 个窗口，监测到 %s 后超时",
+                self.target_text,
+                len(self.participants),
+                self.ready_timeout,
+            )
+            monitor_at = self.target_epoch - self.monitor_lead
+            while True:
+                remain = monitor_at - time.time()
+                if remain <= 0:
+                    break
+                if self._stop.wait(min(0.5, remain)):
+                    return
+            deadline = self.target_epoch + self.ready_timeout
+            ready: list[ClickParticipant] = []
+            reasons: dict[int, str] = {}
+            while True:
+                if self._stop.is_set():
+                    return
+                with ThreadPoolExecutor(
+                    max_workers=max(1, min(9, len(self.participants)))
+                ) as pool:
+                    futures = {pool.submit(self._check_ready, p): p for p in self.participants}
+                    ready = []
+                    reasons = {}
+                    for future, p in futures.items():
+                        try:
+                            ok, reason = future.result(timeout=2.0)
+                        except Exception as exc:
+                            ok, reason = False, str(exc)
+                        if ok:
+                            ready.append(p)
+                        else:
+                            reasons[p.slot_index] = reason
+                now = time.time()
+                if now >= self.target_epoch and len(ready) == len(self.participants):
+                    break
+                if now >= deadline:
+                    break
+                self._stop.wait(0.12)
+            if self._stop.is_set():
+                return
+            if not ready:
+                text = "；".join(
+                    f"{p.label}：{reasons.get(p.slot_index, '未就绪')}" for p in self.participants
+                )
+                self._emit(
+                    "click_precheck_failed",
+                    [f"到 {beijing_text(datetime.fromtimestamp(deadline, BEIJING_TZ), millis=True)} 仍无窗口就绪：{text}"],
+                    self.target_text,
+                )
+                self._log(logging.ERROR, "页面就绪触发超时：%s", text)
+                return
+            if len(ready) < len(self.participants):
+                problems = [
+                    f"{p.label}：{reasons.get(p.slot_index, '未就绪')}"
+                    for p in self.participants
+                    if p not in ready
+                ]
+                self._emit("click_partial", problems, len(ready), self.target_text)
+                self._log(
+                    logging.WARNING,
+                    "超时只点击已就绪的 %d 个窗口；未就绪：%s",
+                    len(ready),
+                    " | ".join(problems),
+                )
+            self.participants = ready
+            # 等目标时间；页面提前就绪时也不提前点。
+            while time.time() < self.target_epoch:
+                if self._stop.is_set():
+                    return
+                self._stop.wait(min(0.05, max(0.0, self.target_epoch - time.time())))
+
+            # 再给所有已就绪窗口一个统一的起跑点。
+            click_at = time.time() + 0.15
+            barrier = threading.Barrier(len(self.participants) + 1, timeout=5.0)
+            results: dict[int, ClickResult] = {}
+            result_lock = threading.Lock()
+            threads: list[threading.Thread] = []
+
+            def fire(p: ClickParticipant) -> None:
+                try:
+                    barrier.wait()
+                except Exception:
+                    return
+                sent_at = time.time()
+                error = ""
+                try:
+                    p.page.click(p.x, p.y, timeout=5.0)
+                except Exception as exc:
+                    error = str(exc)
+                with result_lock:
+                    results[p.slot_index] = ClickResult(p.slot_index, sent_at, error)
+
+            for p in self.participants:
+                th = threading.Thread(
+                    target=fire, args=(p,), name=f"ready-click-{p.slot_index+1}", daemon=True
+                )
+                th.start()
+                threads.append(th)
+            while True:
+                if self._stop.is_set():
+                    return
+                remain = click_at - time.time()
+                if remain <= 0.002:
+                    break
+                self._stop.wait(min(0.02, max(0.001, remain)))
+            self._fired = True
+            try:
+                barrier.wait()
+            except Exception:
+                pass
+            for th in threads:
+                th.join(timeout=6.0)
+            self._done = True
+            self.results = results
+            for p in self.participants:
+                r = results.get(p.slot_index) or ClickResult(
+                    p.slot_index, 0.0, "点击线程未返回结果"
+                )
+                self._emit("click_result", r.slot_index, r.sent_at, r.error)
+            self._emit("click_done", list(results.values()), self.target_text)
+            stamps = [r.sent_at for r in results.values() if r.sent_at and not r.error]
+            if stamps:
+                spread_ms = (max(stamps) - min(stamps)) * 1000
+                self._log(logging.INFO, "页面就绪触发完成，实际发送时间差 %.1f ms", spread_ms)
+            else:
+                self._log(logging.ERROR, "页面就绪触发完成，但没有成功发送的窗口")
+        except Exception as exc:
+            self._log(logging.ERROR, f"页面就绪触发异常：{exc}")
+            self._emit("click_precheck_failed", [f"程序异常：{exc}"], self.target_text)
+        finally:
+            _set_awake(False)
+            self._done = True
+
+
 class TimedClickJob:
     """一次性定时点击任务。"""
 

@@ -325,6 +325,46 @@ class CdpPage:
             data = {"ok": False}
         return data
 
+    def target_ready(self, x: int, y: int, target_sig: str = "", timeout: float = 2.0) -> dict:
+        """检查取点位置的目标是否已经可点击（CDP 页面就绪触发）。"""
+        sig = json.dumps(str(target_sig or ""))
+        expr = f"""(() => {{
+            const x = {int(x)}, y = {int(y)};
+            const expected = {sig};
+            const el = document.elementFromPoint(x, y);
+            if (!el) return JSON.stringify({{ready: false, reason: "no_element"}});
+            const holder = el.closest('button,a,[role="button"],input[type="button"],input[type="submit"],label') || el;
+            const style = window.getComputedStyle(holder);
+            const cls = String(holder.className || "");
+            const disabled = !!(
+                holder.disabled ||
+                holder.getAttribute('disabled') !== null ||
+                holder.getAttribute('aria-disabled') === 'true' ||
+                style.pointerEvents === 'none' ||
+                /(^|[\\s_-])(disabled|inactive|gray|grey)([\\s_-]|$)/i.test(cls)
+            );
+            const text = String(holder.innerText || holder.textContent || el.innerText || "").replace(/\\s+/g, " ").trim();
+            const blockedText = /未开始|预约未开始|暂未开放|未开放|已结束|已抢完|无库存|预约已结束|已售罄/.test(text);
+            const sigNow = String(el.tagName || "").toLowerCase() + "|" + String(el.id || "");
+            const sigOk = !expected || sigNow === expected;
+            return JSON.stringify({{
+                ready: (!disabled && !blockedText && sigOk),
+                disabled, blockedText, sigOk,
+                sig: sigNow,
+                tag: String(el.tagName || "").toLowerCase(),
+                id: String(el.id || ""),
+                text: text.slice(0, 80),
+                reason: disabled ? "disabled" : (blockedText ? "not_open" : (sigOk ? "ready" : "element_changed"))
+            }});
+        }})()"""
+        value = self.evaluate(expr, timeout=timeout)
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return {"ready": False, "reason": "invalid_json"}
+        return value if isinstance(value, dict) else {"ready": False, "reason": "invalid"}
+
     def preview_point(self, x: int, y: int, timeout: float = 3.0) -> bool:
         expr = f"""(() => {{
             const x = {int(x)}, y = {int(y)};

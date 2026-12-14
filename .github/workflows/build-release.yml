@@ -1,0 +1,90 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $text = Get-Content "预约窗口管理助手.py" -Raw -Encoding UTF8
+          $m = [regex]::Match($text, 'APP_VERSION\s*=\s*"([^"]+)"')
+          if (-not $m.Success) { throw "无法读取 APP_VERSION" }
+          $v = $m.Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $v"
+
+      - name: Build EXE
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --windowed `
+            --name "预约窗口管理助手" `
+            --icon "素材\图标.ico" `
+            "预约窗口管理助手.py"
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $dist = "dist\预约窗口管理助手"
+          $stage = "release\预约窗口管理助手"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+
+          Copy-Item "$dist\预约窗口管理助手.exe" $stage
+          Copy-Item "$dist\_internal" $stage -Recurse
+          Copy-Item "素材" $stage -Recurse
+          foreach ($f in @(
+            "README.md",
+            "README_便携版.txt",
+            "CHANGELOG.md",
+            "使用说明.txt",
+            "启动预约助手.bat",
+            "创建桌面快捷方式.bat",
+            "create_shortcut.vbs",
+            "create_shortcut.ps1"
+          )) {
+            if (Test-Path $f) { Copy-Item $f $stage }
+          }
+
+          # 明确排除个人数据、登录 Cookie、日志和快捷方式
+          Get-ChildItem $stage -Recurse -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq "data" -or $_.Name -like "*.log" -or $_.Name -like "*.lnk" } |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+          $zip = "release\yuyue-window-manager_v${version}_portable.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Select-Object FullName, Length
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: v${{ steps.version.outputs.version }}
+          generate_release_notes: true
+          files: release/yuyue-window-manager_v${{ steps.version.outputs.version }}_portable.zip
+          fail_on_unmatched_files: true
