@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.3.4"
+APP_VERSION = "5.4.0"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -5900,6 +5900,8 @@ class App:
         lines.append("预约窗口管理助手 环境自检")
         lines.append("=" * 38)
         lines.append(f"版本：v{APP_VERSION}")
+        lines.append(f"程序目录：{BASE_DIR}")
+        lines.append(f"数据目录：{DATA_DIR}（首次运行自动创建）")
         lines.append(f"Edge：{self.edge_path or '未找到'}")
         lines.append(f"Edge 状态：{'正常' if edge_ok else '未找到，请重新检测/手动选择'}")
         lines.append(f"Edge 登录方式：{EDGE_MODE_LABELS.get(self.edge_mode, self.edge_mode)}")
@@ -5918,7 +5920,6 @@ class App:
             lines.append(f"程序缩放比例：{self.root.winfo_fpixels('1i') / 96:.2f}x")
         except Exception:
             pass
-        lines.append(f"数据目录：{DATA_DIR}")
         lines.append(f"数据目录可写：{'是' if os.access(DATA_DIR, os.W_OK) else '否'}")
         shared_copied = (SHARED_PROFILE_ROOT / ".copied").exists()
         lines.append(f"共享登录副本：{'已创建' if shared_copied else '未创建'}")

@@ -31,10 +31,18 @@ try {
     Copy-Item $internal $stage -Recurse
     Copy-Item $asset $stage -Recurse
     Copy-Item $readme $stage
+    foreach ($doc in @('使用说明.txt', 'README.md', 'CHANGELOG.md')) {
+        $docPath = Join-Path $dir $doc
+        if (Test-Path $docPath) { Copy-Item $docPath $stage }
+    }
     if (Test-Path $launcher) { Copy-Item $launcher $stage }
     if (Test-Path $shortcutBat) { Copy-Item $shortcutBat $stage }
     if (Test-Path $shortcutPs1) { Copy-Item $shortcutPs1 $stage }
     if (Test-Path $shortcutVbs) { Copy-Item $shortcutVbs $stage }
+    foreach ($extra in @('安装助手.bat', 'install_helper.ps1')) {
+        $extraPath = Join-Path $dir $extra
+        if (Test-Path $extraPath) { Copy-Item $extraPath $stage }
+    }
 
     # 绝不打进发布包的内容：data（人员/身份证/登录 Cookie）、日志、旧快捷方式、测试图
     Get-ChildItem $stage -Recurse -Force -Include '*.log','*.lnk','_*.png' -ErrorAction SilentlyContinue |
