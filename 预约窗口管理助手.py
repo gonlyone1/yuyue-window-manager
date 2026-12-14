@@ -89,7 +89,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.2.7"
+APP_VERSION = "5.2.8"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -5636,8 +5636,18 @@ class App:
 
     def _open_path(self, path: Path) -> None:
         try:
-            path.mkdir(parents=True, exist_ok=True)
+            if not path.exists():
+                path.mkdir(parents=True, exist_ok=True)
             os.startfile(str(path))  # type: ignore[attr-defined]
+            return
+        except Exception:
+            pass
+        # 某些 Windows/权限组合下 os.startfile 会被拒绝，直接交给资源管理器。
+        try:
+            subprocess.Popen(
+                ["explorer.exe", str(path)],
+                creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+            )
         except Exception as exc:
             messagebox.showerror("打开失败", f"无法打开：\n{path}\n\n{exc}", parent=self.root)
 
