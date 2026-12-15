@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.4.2"
+APP_VERSION = "5.5.0"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------

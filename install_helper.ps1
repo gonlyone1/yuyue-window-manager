@@ -41,7 +41,8 @@ function Test-Admin {
 
 $isAdmin = Test-Admin
 if (-not $InstallDir) {
-    $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\预约窗口管理助手"
+    # 默认不复制程序：直接使用当前便携文件夹，数据也在当前文件夹的 data 下。
+    $InstallDir = $scriptDir
 }
 
 $os = [Environment]::OSVersion.Version
@@ -157,7 +158,13 @@ if ($hasVc) {
 }
 
 Write-Step "4. 预约窗口管理助手"
-Write-Host "  安装路径: $InstallDir"
+Write-Host "  程序目录: $InstallDir"
+$oldInstall = Join-Path $env:LOCALAPPDATA "Programs\预约窗口管理助手"
+if ((Test-Path $oldInstall) -and ($oldInstall -ne $InstallDir)) {
+    Write-Host "  [提示] 检测到旧版安装目录：$oldInstall" -ForegroundColor Yellow
+    Write-Host "         新版默认使用当前文件夹的便携版；旧目录的数据不共用。"
+    Write-Host "         如果旧目录里有人员/设置，可先复制其 data 文件夹到当前目录。"
+}
 if ($CheckOnly) {
     Write-Host "  [检查模式] 不会复制文件，也不会安装程序。"
 } else {
@@ -218,8 +225,8 @@ if ($CheckOnly) {
     }
 }
 
-Write-Step "5. 安装结果"
-Write-Host "  安装路径 : $InstallDir"
+Write-Step "5. 检查结果"
+Write-Host "  程序目录 : $InstallDir"
 Write-Host "  程序位置 : $(Join-Path $InstallDir '预约窗口管理助手.exe')"
 Write-Host "  数据目录 : $(Join-Path $InstallDir 'data')"
 Write-Host "  Edge 路径: $(if ($edgePath) { $edgePath } else { '未找到' })"
@@ -235,7 +242,7 @@ if (-not $CheckOnly) {
     $destExe = Join-Path $InstallDir "预约窗口管理助手.exe"
     if (Test-Path $destExe) {
         Write-Host ""
-        Write-Host "  安装完成，正在启动程序..." -ForegroundColor Green
+        Write-Host "  环境检查完成，正在启动程序..." -ForegroundColor Green
         Start-Process -FilePath $destExe -WorkingDirectory $InstallDir
     }
 }
