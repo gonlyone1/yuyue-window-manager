@@ -192,6 +192,15 @@ if ($CheckOnly) {
         Write-Host "  程序文件已复制完成。"
     }
 
+    # 下载来的 ZIP 会带 Zone.Identifier，Windows 每次启动都可能弹“安全警告”。
+    try {
+        Get-ChildItem -LiteralPath $InstallDir -Recurse -File -ErrorAction SilentlyContinue |
+            Unblock-File -ErrorAction SilentlyContinue
+        Write-Host "  已解除下载锁定（避免每次启动都弹安全警告）。"
+    } catch {
+        Write-Host "  解除下载锁定失败，首次启动时请点“运行”。" -ForegroundColor Yellow
+    }
+
     $desktop = [Environment]::GetFolderPath("Desktop")
     if ($desktop -and (Test-Path (Join-Path $InstallDir "预约窗口管理助手.exe"))) {
         try {
