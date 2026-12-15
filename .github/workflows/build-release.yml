@@ -79,6 +79,7 @@ jobs:
             "CHANGELOG.md",
             "使用说明.txt",
             "启动预约助手.bat",
+            "launcher.ps1",
             "创建桌面快捷方式.bat",
             "create_shortcut.vbs",
             "create_shortcut.ps1",

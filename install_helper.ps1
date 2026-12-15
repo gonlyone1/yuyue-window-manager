@@ -184,7 +184,7 @@ if ($CheckOnly) {
         }
         foreach ($f in @(
             "README.md", "README_便携版.txt", "CHANGELOG.md", "使用说明.txt",
-            "启动预约助手.bat", "创建桌面快捷方式.bat", "create_shortcut.vbs"
+            "启动预约助手.bat", "launcher.ps1", "创建桌面快捷方式.bat", "create_shortcut.vbs"
         )) {
             $srcFile = Join-Path $scriptDir $f
             if (Test-Path $srcFile) { Copy-Item $srcFile (Join-Path $InstallDir $f) -Force }

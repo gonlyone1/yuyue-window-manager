@@ -36,6 +36,8 @@ try {
         if (Test-Path $docPath) { Copy-Item $docPath $stage }
     }
     if (Test-Path $launcher) { Copy-Item $launcher $stage }
+    $launcherPs1 = Join-Path $dir 'launcher.ps1'
+    if (Test-Path $launcherPs1) { Copy-Item $launcherPs1 $stage }
     if (Test-Path $shortcutBat) { Copy-Item $shortcutBat $stage }
     if (Test-Path $shortcutPs1) { Copy-Item $shortcutPs1 $stage }
     if (Test-Path $shortcutVbs) { Copy-Item $shortcutVbs $stage }

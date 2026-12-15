@@ -1,5 +1,11 @@
 # 版本记录
 
+## v5.4.1
+
+- 修复“启动预约助手.bat”缺少 launcher.ps1 后无反应：改为直接启动同目录 EXE。
+- 便携包和安装助手补发 launcher.ps1；安装后不需要每次运行安装助手。
+
+
 ## v5.4.0
 
 - 新增“安装助手.bat / install_helper.ps1”：检测 Windows 10/11 x64、Edge、VC++ 运行库、磁盘空间。
