@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.5.1"
+APP_VERSION = "5.5.2"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -2769,8 +2769,8 @@ class App:
                     iid=f"p_{p['id']}",
                     values=(
                         p.get("name", ""),
-                        mask_phone(p.get("phone", "")),
-                        mask_id(p.get("id_number", "")),
+                        p.get("phone", ""),
+                        p.get("id_number", ""),
                         mask_note(p.get("note", "")),
                     ),
                     tags=(row_tag,),
