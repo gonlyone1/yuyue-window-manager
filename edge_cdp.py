@@ -365,6 +365,217 @@ class CdpPage:
                 return {"ready": False, "reason": "invalid_json"}
         return value if isinstance(value, dict) else {"ready": False, "reason": "invalid"}
 
+    def _evaluate_in_context(
+        self, expression: str, context_id: Optional[int] = None, timeout: float = 5.0
+    ) -> Any:
+        params: dict = {
+            "expression": expression,
+            "returnByValue": True,
+            "awaitPromise": True,
+            "userGesture": False,
+        }
+        if context_id is not None:
+            params["contextId"] = int(context_id)
+        result = self.request("Runtime.evaluate", params, timeout=timeout)
+        if "exceptionDetails" in result:
+            details = result.get("exceptionDetails") or {}
+            text = details.get("text") or "JavaScript 执行失败"
+            raise CdpError(str(text))
+        value = result.get("result") or {}
+        return value.get("value")
+
+    def fill_booking_form(self, person: dict, timeout: float = 4.0) -> dict:
+        """一键填写姓名/身份证/手机号；不点击按钮、不提交表单。
+
+        识别同源页面及所有可访问的 iframe 中的可见输入框；只按字段标签/占位符
+        关键词匹配，绝不操作验证码、密码、隐藏字段或提交按钮。
+        """
+        payload = json.dumps(
+            {
+                "name": str(person.get("name") or ""),
+                "phone": str(person.get("phone") or ""),
+                "id_number": str(person.get("id_number") or ""),
+            },
+            ensure_ascii=False,
+        )
+        expr = self._FILL_BOOKING_FORM_JS.replace("__PERSON__", payload)
+        frames: list[dict] = []
+        try:
+            tree = self.request("Page.getFrameTree", timeout=min(timeout, 2.0))
+            frame_tree = tree.get("frameTree") or {}
+
+            def walk(node: dict) -> None:
+                if not isinstance(node, dict):
+                    return
+                frame = node.get("frame") or {}
+                if frame.get("id"):
+                    frames.append(frame)
+                for child in node.get("childFrames") or []:
+                    walk(child)
+
+            walk(frame_tree)
+        except Exception as exc:
+            return {"ok": False, "filled": [], "waiting": [], "ambiguous": [], "errors": [str(exc)]}
+        if not frames:
+            frames = [{"id": self.target_id, "url": ""}]
+
+        merged = {"ok": True, "filled": [], "waiting": [], "ambiguous": [], "errors": []}
+        for idx, frame in enumerate(frames):
+            try:
+                if idx == 0:
+                    value = self.evaluate(expr, timeout=timeout)
+                else:
+                    frame_id = str(frame.get("id") or "")
+                    if not frame_id:
+                        continue
+                    ctx = self.request(
+                        "Page.createIsolatedWorld",
+                        {
+                            "frameId": frame_id,
+                            "worldName": "yuyue_fill",
+                            "grantUniveralAccess": True,
+                        },
+                        timeout=min(timeout, 2.0),
+                    )
+                    context_id = ctx.get("executionContextId")
+                    if not context_id:
+                        continue
+                    value = self._evaluate_in_context(expr, int(context_id), timeout=timeout)
+                data = json.loads(value) if isinstance(value, str) else value
+                if not isinstance(data, dict):
+                    continue
+                for key in ("filled", "waiting", "ambiguous"):
+                    for item in data.get(key) or []:
+                        if item not in merged[key]:
+                            merged[key].append(str(item))
+                for item in data.get("errors") or []:
+                    if item not in merged["errors"]:
+                        merged["errors"].append(str(item))
+            except Exception as exc:
+                # 某些 about:blank / 沙箱 iframe 不能创建上下文，不影响主页面。
+                if str(exc) and "Cannot find context" not in str(exc):
+                    merged["errors"].append(str(exc))
+        merged["ok"] = not merged["errors"]
+        return merged
+
+    _FILL_BOOKING_FORM_JS = r"""(() => {
+        const person = __PERSON__;
+        const out = {ok: true, filled: [], waiting: [], ambiguous: [], errors: []};
+        const values = {name: person.name || "", id_number: person.id_number || "", phone: person.phone || ""};
+
+        function vis(el) {
+            try {
+                const r = el.getBoundingClientRect();
+                const s = window.getComputedStyle(el);
+                return r.width > 0 && r.height > 0 && s.display !== "none" && s.visibility !== "hidden" && s.opacity !== "0";
+            } catch (e) { return false; }
+        }
+        function disabled(el) {
+            try {
+                if (el.disabled || el.readOnly) return true;
+                if (el.getAttribute("aria-disabled") === "true") return true;
+                const c = String(el.className || "");
+                return /(^|[\s_-])(disabled|readonly)([\s_-]|$)/i.test(c);
+            } catch (e) { return true; }
+        }
+        function labelText(el) {
+            const parts = [];
+            for (const k of ["aria-label", "placeholder", "title", "autocomplete", "name", "id"]) {
+                const v = el.getAttribute(k);
+                if (v) parts.push(v);
+            }
+            try {
+                if (el.labels) for (const l of el.labels) parts.push(l.innerText || l.textContent || "");
+            } catch (e) {}
+            let p = el.parentElement;
+            for (let d = 0; p && d < 5; d++, p = p.parentElement) {
+                const tag = String(p.tagName || "").toLowerCase();
+                if (["label", "td", "th", "li", "dd", "dt"].includes(tag)) {
+                    parts.push(p.innerText || p.textContent || "");
+                    break;
+                }
+                const cls = String(p.className || "");
+                if (/form[-_]?item|form[-_]?group|field|form-row|input-wrap|item-label|weui-cell|van-cell/i.test(cls)) {
+                    const txt = String(p.innerText || p.textContent || "").replace(/\s+/g, " ").trim();
+                    if (txt.length <= 260) parts.push(txt);
+                    else {
+                        for (const q of p.querySelectorAll("label,.label,.el-form-item__label,.ant-form-item-label,.van-field__label,.weui-label")) {
+                            parts.push(q.innerText || q.textContent || "");
+                        }
+                    }
+                    break;
+                }
+                if (tag === "form" || tag === "body") break;
+            }
+            return parts.join(" ").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 600);
+        }
+        function kind(text) {
+            if (/验证码|校验码|动态码|短信码|图形码|密码|password|one-time-code|(?:\botp\b)/.test(text)) return "";
+            if (/证件类型|证件类别|idtype|id_type|certtype/.test(text)) return "";
+            if (/身份证|证件号码|证件号|身份证明|idcard|id_card|idno|certno|sfzh|zjhm/.test(text)) return "id_number";
+            if (/手机|联系电话|电话号码|mobile|phone|cellphone|(?:^|[_\-\s])tel(?:$|[_\-\s])/.test(text)) return "phone";
+            if (/姓名|真实姓名|客户姓名|预约人|联系人|applicant|realname|customer_name|custname|fullname|(?:^|[_\-\s])name(?:$|[_\-\s])/.test(text)) return "name";
+            return "";
+        }
+        function setter(el, value) {
+            try {
+                if (el.tagName === "SELECT") {
+                    const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+                    if (d && d.set) d.set.call(el, value); else el.value = value;
+                } else if (el.tagName === "TEXTAREA") {
+                    const d = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+                    if (d && d.set) d.set.call(el, value); else el.value = value;
+                } else {
+                    const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+                    if (d && d.set) d.set.call(el, value); else el.value = value;
+                }
+                el.dispatchEvent(new Event("input", {bubbles: true}));
+                el.dispatchEvent(new Event("change", {bubbles: true}));
+                el.dispatchEvent(new Event("blur", {bubbles: false}));
+            } catch (e) { out.errors.push(String(e)); }
+        }
+
+        const all = [];
+        try { for (const el of document.querySelectorAll("input,select,textarea")) all.push(el); } catch (e) {}
+        // 先处理“证件类型”下拉框，选择身份证（不触碰密码/验证码）。
+        for (const el of all) {
+            if (el.tagName !== "SELECT") continue;
+            const txt = labelText(el);
+            if (!/证件类型|证件类别|idtype|id_type|certtype/.test(txt)) continue;
+            try {
+                const opt = Array.from(el.options || []).find(o => /身份证/.test(String(o.textContent || "")));
+                if (opt && el.value !== opt.value) setter(el, opt.value);
+            } catch (e) {}
+        }
+        const candidates = {name: [], id_number: [], phone: []};
+        for (const el of all) {
+            if (el.tagName === "SELECT") continue;
+            const type = String(el.getAttribute("type") || "text").toLowerCase();
+            if (["hidden", "password", "checkbox", "radio", "file", "submit", "button", "reset", "image", "date", "datetime-local", "month", "week", "time"].includes(type)) continue;
+            if (!vis(el)) continue;
+            const typ = kind(labelText(el));
+            if (!typ) continue;
+            if (typ === "id_number" && type === "number") continue;
+            candidates[typ].push(el);
+        }
+        for (const typ of ["name", "id_number", "phone"]) {
+            const val = values[typ];
+            if (!val) continue;
+            const list = candidates[typ];
+            if (!list || !list.length) continue;
+            const available = list.filter(el => !disabled(el));
+            if (!available.length) {
+                if (!out.waiting.includes(typ)) out.waiting.push(typ);
+                continue;
+            }
+            const el = available[0];
+            if (String(el.value || "") !== val) setter(el, val);
+            if (!out.filled.includes(typ)) out.filled.push(typ);
+            if (available.length > 1 && !out.ambiguous.includes(typ)) out.ambiguous.push(typ);
+        }
+        return JSON.stringify(out);
+    })()"""
+
     def preview_point(self, x: int, y: int, timeout: float = 3.0) -> bool:
         expr = f"""(() => {{
             const x = {int(x)}, y = {int(y)};

@@ -18,7 +18,7 @@ import queue
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -116,6 +116,187 @@ class ClickResult:
     slot_index: int
     sent_at: float = 0.0
     error: str = ""
+
+
+@dataclass
+class FillParticipant:
+    """一键填写参与者：只提供页面和预约人资料，不需要点击坐标。"""
+
+    slot_index: int
+    page: CdpPage
+    name: str
+    id_number: str
+    phone: str = ""
+    note: str = ""
+    expected_url: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"窗口 {self.slot_index + 1}"
+
+
+@dataclass
+class FillResult:
+    slot_index: int
+    at: float = 0.0
+    error: str = ""
+    filled: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
+    waiting: list[str] = field(default_factory=list)
+    ambiguous: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.error and bool(self.filled) and not self.missing
+
+
+class TimedFillJob:
+    """到目标时间自动填写姓名/身份证/手机号，绝不发送点击或提交。"""
+
+    FIELD_LABELS = {"name": "姓名", "id_number": "身份证号", "phone": "手机号"}
+
+    def __init__(
+        self,
+        participants: list[FillParticipant],
+        target_dt: datetime,
+        event_queue: queue.Queue,
+        logger: Optional[logging.Logger] = None,
+        fill_timeout: float = 5.0,
+        poll_interval: float = 0.25,
+    ):
+        self.participants = list(participants)
+        self.target_dt = target_dt
+        self.target_epoch = target_dt.timestamp()
+        self.target_text = beijing_text(target_dt, millis=True) + "（一键填写，不提交）"
+        self.event_queue = event_queue
+        self.logger = logger or logging.getLogger("yuyue")
+        self.fill_timeout = float(fill_timeout)
+        self.poll_interval = float(poll_interval)
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._started = False
+        self._done = False
+        self.results: dict[int, FillResult] = {}
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._run, name="timed-fill", daemon=True)
+        self._thread.start()
+
+    def cancel(self, reason: str = "用户取消") -> bool:
+        # 开始填写之后不能撤销已经输入的内容。
+        if self._started:
+            return False
+        self._stop.set()
+        self._emit("click_cancelled", reason)
+        return True
+
+    def _emit(self, kind: str, *args: Any) -> None:
+        try:
+            self.event_queue.put((kind, *args))
+        except Exception:
+            pass
+
+    def _log(self, level: int, msg: str, *args: Any) -> None:
+        try:
+            self.logger.log(level, msg, *args)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _required(p: FillParticipant) -> list[str]:
+        required = ["name", "id_number"]
+        if (p.phone or "").strip():
+            required.append("phone")
+        return required
+
+    def _attempt(self, p: FillParticipant) -> FillResult:
+        required = self._required(p)
+        now = time.time()
+        try:
+            data = p.page.fill_booking_form(
+                {"name": p.name, "phone": p.phone, "id_number": p.id_number},
+                timeout=4.0,
+            )
+            if not isinstance(data, dict):
+                return FillResult(p.slot_index, now, "页面没有返回填写结果", [], required)
+            filled = [str(x) for x in (data.get("filled") or [])]
+            waiting = [str(x) for x in (data.get("waiting") or [])]
+            ambiguous = [str(x) for x in (data.get("ambiguous") or [])]
+            filled = [x for x in filled if x in required]
+            missing = [x for x in required if x not in filled]
+            return FillResult(
+                p.slot_index,
+                now,
+                "",
+                filled,
+                missing,
+                [x for x in waiting if x in required],
+                [x for x in ambiguous if x in required],
+            )
+        except Exception as exc:
+            return FillResult(p.slot_index, now, str(exc), [], required)
+
+    def _run(self) -> None:
+        _set_awake(True)
+        try:
+            self._emit("fill_armed", self.target_text)
+            self._log(
+                logging.INFO,
+                "一键填写已准备：%s，%d 个窗口，只填写、不点击、不提交",
+                self.target_text,
+                len(self.participants),
+            )
+            while time.time() < self.target_epoch:
+                if self._stop.is_set():
+                    return
+                self._stop.wait(min(0.05, max(0.0, self.target_epoch - time.time())))
+            if self._stop.is_set():
+                return
+            self._started = True
+            self._emit("fill_started", self.target_text)
+            deadline = time.time() + self.fill_timeout
+            pending = list(self.participants)
+            while True:
+                if self._stop.is_set():
+                    return
+                if pending:
+                    with ThreadPoolExecutor(
+                        max_workers=max(1, min(9, len(pending)))
+                    ) as pool:
+                        for p, result in zip(pending, pool.map(self._attempt, pending)):
+                            self.results[p.slot_index] = result
+                    pending = [
+                        p
+                        for p in pending
+                        if self.results[p.slot_index].missing
+                    ]
+                if not pending:
+                    break
+                if time.time() >= deadline:
+                    break
+                self._stop.wait(self.poll_interval)
+            for p in self.participants:
+                r = self.results.get(p.slot_index) or FillResult(
+                    p.slot_index, time.time(), "填写线程未返回结果", [], self._required(p)
+                )
+                self._emit("fill_result", r.slot_index, r)
+            self._emit("fill_done", [self.results[p.slot_index] for p in self.participants], self.target_text)
+        except Exception as exc:
+            self._log(logging.ERROR, "一键填写异常：%s", exc)
+            self._emit(
+                "fill_failed",
+                [FillResult(p.slot_index, time.time(), str(exc), [], self._required(p)) for p in self.participants],
+                self.target_text,
+            )
+        finally:
+            self._done = True
+            _set_awake(False)
 
 
 def element_signature(desc: dict) -> str:

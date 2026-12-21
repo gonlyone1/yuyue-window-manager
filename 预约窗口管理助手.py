@@ -9,10 +9,9 @@
 每个窗口使用独立的 Edge 配置目录（独立 Cookie、独立登录状态），
 并在窗口标题栏中显示对应的预约人姓名，方便识别。
 
-本程序只做“窗口与资料管理”，不会：
-  * 自动点击预约页面、自动填写表单或自动提交预约；
-  * 读取、识别或绕过验证码、短信验证、身份核验；
-  * 修改银行网站、绕过任何访问限制。
+本程序只做“窗口、资料管理与预约辅助”，不会自动提交预约；一键填写只填写
+预约人的姓名、身份证号和手机号，提交按钮必须由本人点击；
+不会读取、识别或绕过验证码、短信验证、身份核验，也不修改银行网站或绕过访问限制。
 
 依赖
 ----
@@ -77,8 +76,10 @@ from normal_window import (
 from timed_click import (
     BEIJING_TZ,
     ClickParticipant,
+    FillParticipant,
     ReadyClickJob,
     TimedClickJob,
+    TimedFillJob,
     beijing_now,
     beijing_text,
     describe_element,
@@ -90,7 +91,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.5.2"
+APP_VERSION = "5.6.0"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -247,6 +248,7 @@ EDGE_MODE_BY_LABEL = {v: k for k, v in EDGE_MODE_LABELS.items()}
 TRIGGER_MODE_LABELS = {
     "time": "定时点击（到点）",
     "ready": "页面就绪触发（CDP）",
+    "fill": "一键填写（到点，不提交）",
 }
 TRIGGER_MODE_BY_LABEL = {v: k for k, v in TRIGGER_MODE_LABELS.items()}
 
@@ -2454,6 +2456,37 @@ class App:
         self.btn_assign = ttk.Button(footer, text="分配到窗口…", command=self._assign_selected_person)
         self.btn_assign.pack(side="right")
 
+        # 选中人员的逐字段复制区：每个信息旁边都有“复制”按钮。
+        copy_frame = ttk.LabelFrame(frame, text=" 选中人员 · 快捷复制 ", padding=(6, 4))
+        copy_frame.pack(fill="x", pady=(6, 0))
+        copy_frame.columnconfigure(1, weight=1)
+        self.copy_value_vars: dict[str, tk.StringVar] = {}
+        self.copy_buttons: dict[str, ttk.Button] = {}
+        for row, (key, title) in enumerate(
+            (("name", "姓名"), ("phone", "手机号"), ("id_number", "身份证号"), ("note", "备注"))
+        ):
+            ttk.Label(copy_frame, text=title, width=8).grid(
+                row=row, column=0, sticky="nw", padx=(0, 6), pady=1
+            )
+            var = tk.StringVar(value="")
+            self.copy_value_vars[key] = var
+            ttk.Label(
+                copy_frame,
+                textvariable=var,
+                style="Hint.TLabel",
+                wraplength=230,
+                justify="left",
+                anchor="w",
+            ).grid(row=row, column=1, sticky="ew", pady=1)
+            btn = ttk.Button(
+                copy_frame,
+                text="复制",
+                width=5,
+                command=lambda k=key: self._copy_person_field(k),
+            )
+            btn.grid(row=row, column=2, sticky="e", padx=(6, 0), pady=1)
+            self.copy_buttons[key] = btn
+
     def _build_window_panel(self) -> None:
         frame = ttk.LabelFrame(
             self.main_paned, text=" ② 窗口与预约人 ", padding=(8, 6), style="Card.TLabelframe"
@@ -2477,12 +2510,12 @@ class App:
         self.window_tree.heading("slot", text="窗口")
         self.window_tree.heading("person", text="预约人")
         self.window_tree.heading("state", text="状态")
-        self.window_tree.heading("click", text="定时点击")
+        self.window_tree.heading("click", text="点击/填写")
         self.window_tree.heading("page", text="页面标题")
         self.window_tree.column("slot", width=64, anchor="center", stretch=False)
         self.window_tree.column("person", width=100, anchor="w", stretch=False)
         self.window_tree.column("state", width=78, anchor="center", stretch=False)
-        self.window_tree.column("click", width=96, anchor="center", stretch=False)
+        self.window_tree.column("click", width=110, anchor="center", stretch=False)
         self.window_tree.column("page", width=240, anchor="w")
         self.window_tree.pack(side="left", fill="both", expand=True)
         sb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.window_tree.yview)
@@ -2519,7 +2552,7 @@ class App:
         self.notebook.pack(fill="both", expand=True)
 
         click_tab = ttk.Frame(self.notebook, padding=(10, 7))
-        self.notebook.add(click_tab, text=" 定时点击 ")
+        self.notebook.add(click_tab, text=" 定时点击 / 一键填写 ")
         self._build_click_tab(click_tab)
 
         log_tab = ttk.Frame(self.notebook, padding=(8, 6))
@@ -2568,7 +2601,9 @@ class App:
         self.target_desc_var = tk.StringVar(value=str(click_cfg.get("target_desc", "") or "尚未取点"))
         self.click_ready_var = tk.StringVar(value="未准备")
         self.countdown_var = tk.StringVar(value="未准备")
-        self.click_status_var = tk.StringVar(value="先手动填好各窗口，再取点、设时、准备执行。")
+        self.click_status_var = tk.StringVar(
+            value="定时点击：先手动填好并取点；一键填写：选好模式后到点自动填写（不提交）。"
+        )
         self.confirm_filled_var = tk.BooleanVar(value=False)
         self.trigger_mode_var = tk.StringVar(
             value=TRIGGER_MODE_LABELS.get(str(click_cfg.get("trigger_mode", "time") or "time"), TRIGGER_MODE_LABELS["time"])
@@ -2601,7 +2636,7 @@ class App:
             time_row,
             textvariable=self.trigger_mode_var,
             values=tuple(TRIGGER_MODE_LABELS.values()),
-            width=22,
+            width=27,
             state="readonly",
         )
         self.trigger_mode_combo.pack(side="left", padx=(6, 0))
@@ -2626,11 +2661,14 @@ class App:
 
         bottom = ttk.Frame(parent)
         bottom.grid(row=3, column=0, columnspan=6, sticky="ew", pady=(4, 2))
-        ttk.Checkbutton(
+        self.confirm_filled_chk = ttk.Checkbutton(
             bottom,
             text="我已手动填好信息，页面停在目标状态",
             variable=self.confirm_filled_var,
-        ).pack(side="left")
+        )
+        self.confirm_filled_chk.pack(side="left")
+        if self._trigger_mode() == "fill":
+            self.confirm_filled_chk.configure(text="一键填写无需勾选；不点击、不提交")
         ttk.Label(bottom, textvariable=self.click_ready_var, style="Hint.TLabel").pack(
             side="left", padx=(12, 8)
         )
@@ -2643,7 +2681,7 @@ class App:
         self.click_note_label = ttk.Label(
             parent,
             text=(
-                "说明：到点只向每个窗口发送一次真实左键点击；不填写、不自动提交其他内容。"
+                "说明：定时点击只发送一次真实左键点击；一键填写只填姓名/身份证号/手机号，不点击、不提交。"
                 "验证码、短信、人脸核验和最终提交请本人处理。窗口排列/缩放/滚动变化后需重新取点。"
             ),
             style="Hint.TLabel",
@@ -2972,7 +3010,10 @@ class App:
         if self.armed:
             return
         self.target_time_var.set((beijing_now() + timedelta(minutes=1)).strftime("%Y-%m-%d %H:%M:%S"))
-        self.click_status_var.set("已设为 1 分钟后，请确认页面已经填好并取点。")
+        if self._trigger_mode() == "fill":
+            self.click_status_var.set("已设为 1 分钟后，到点自动填写（不提交）。")
+        else:
+            self.click_status_var.set("已设为 1 分钟后，请确认页面已经填好并取点。")
         self._save_click_target_time()
 
     def _trigger_mode(self) -> str:
@@ -2983,8 +3024,17 @@ class App:
             cfg = self.config.setdefault("click", {})
             cfg["trigger_mode"] = self._trigger_mode()
             self._save_config()
+            if hasattr(self, "confirm_filled_chk"):
+                if self._trigger_mode() == "fill":
+                    self.confirm_filled_chk.configure(text="一键填写无需勾选；不点击、不提交")
+                else:
+                    self.confirm_filled_chk.configure(text="我已手动填好信息，页面停在目标状态")
             if self._trigger_mode() == "ready":
                 self._set_status("页面就绪触发：目标时间后按钮可用立即点击；仅 CDP 模式。")
+            elif self._trigger_mode() == "fill":
+                self._set_status(
+                    "一键填写：到目标时间自动填写姓名/身份证号/手机号，绝不点击或提交；请人工提交。"
+                )
             else:
                 self._set_status("定时点击：到目标时间点击一次。")
         except Exception:
@@ -3256,6 +3306,9 @@ class App:
     def _arm_click(self) -> None:
         if self.armed or self.busy:
             return
+        if self._trigger_mode() == "fill":
+            self._arm_fill()
+            return
         if not self.confirm_filled_var.get():
             messagebox.showwarning(
                 "请先确认",
@@ -3352,6 +3405,122 @@ class App:
             self._set_status(
                 f"定时点击已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口"
             )
+        job.start()
+
+    def _collect_fill_participants(self) -> tuple[list[FillParticipant], list[str]]:
+        expected_url = self.url_var.get().strip()
+        expected_host = (urlparse(expected_url).hostname or "").lower()
+        participants: list[FillParticipant] = []
+        errors: list[str] = []
+        for slot in self.slots:
+            person = self.person_for_slot(slot.index)
+            label = f"窗口 {slot.index + 1}" + (f"（{person.get('name', '')}）" if person else "")
+            if slot.state != STATE_RUNNING:
+                if slot.person_id:
+                    errors.append(f"{label}：窗口未运行")
+                continue
+            if not slot.cdp or not slot.cdp_ready:
+                errors.append(f"{label}：不支持一键填写（请重新打开窗口）")
+                continue
+            if not person:
+                errors.append(f"{label}：未分配预约人")
+                continue
+            name = str(person.get("name", "") or "").strip()
+            id_number = str(person.get("id_number", "") or "").strip()
+            if not name or not id_number:
+                errors.append(f"{label}：预约人缺少姓名或身份证号")
+                continue
+            if expected_host:
+                try:
+                    state = slot.cdp.get_state(timeout=2.0)
+                    host = (urlparse(str(state.get("url", ""))).hostname or "").lower()
+                    if not page_host_equivalent(expected_host, host):
+                        errors.append(f"{label}：页面域名不是预约网址（{host or '空白页'}）")
+                        continue
+                    slot.page_url = str(state.get("url", ""))
+                except Exception as exc:
+                    errors.append(f"{label}：无法读取页面（{exc}）")
+                    continue
+            participants.append(
+                FillParticipant(
+                    slot.index,
+                    slot.cdp,
+                    name,
+                    id_number,
+                    phone=str(person.get("phone", "") or "").strip(),
+                    note=str(person.get("note", "") or "").strip(),
+                    expected_url=expected_url,
+                )
+            )
+        return participants, errors
+
+    def _arm_fill(self) -> None:
+        if self.edge_mode == EDGE_MODE_NORMAL:
+            messagebox.showwarning(
+                "普通模式不支持一键填写",
+                "一键填写需要读取页面 DOM，只能在“共用模式”或“独立配置”下使用。\n"
+                "请切换 Edge 登录方式，或继续使用“定时点击（到点）”。",
+                parent=self.root,
+            )
+            return
+        try:
+            target = parse_beijing_time(self.target_time_var.get())
+        except Exception as exc:
+            messagebox.showwarning("时间格式", str(exc), parent=self.root)
+            return
+        now = beijing_now()
+        remain = target.timestamp() - now.timestamp()
+        if remain < 5:
+            messagebox.showwarning(
+                "时间太近",
+                f"执行时间必须至少比现在晚 5 秒。\n当前北京时间：{beijing_text(now)}\n目标：{beijing_text(target)}",
+                parent=self.root,
+            )
+            return
+        participants, errors = self._collect_fill_participants()
+        if not participants:
+            messagebox.showerror(
+                "没有可填写窗口",
+                "所有窗口都没有准备好：\n\n" + "\n".join(errors[:8]),
+                parent=self.root,
+            )
+            return
+        if errors:
+            if not messagebox.askyesno(
+                "部分窗口未就绪",
+                "以下窗口不会参与本次填写：\n"
+                + "\n".join(errors[:8])
+                + f"\n\n仍然只对 {len(participants)} 个就绪窗口执行吗？",
+                parent=self.root,
+            ):
+                return
+        if not messagebox.askyesno(
+            "确认一键填写",
+            f"触发方式：一键填写（到目标时间自动填写，不点击、不提交）\n"
+            f"执行时间（北京时间）：{beijing_text(target, millis=True)}\n"
+            f"参与窗口：{len(participants)} 个\n\n"
+            "只会填写预约人的姓名、身份证号和手机号；\n"
+            "不会点击“预约/提交”，也不会绕过验证码、短信或人脸核验。\n"
+            "填写后请在每个窗口人工核对并点击提交。\n\n"
+            "确定准备执行吗？",
+            parent=self.root,
+        ):
+            return
+        self._save_click_target_time()
+        for part in participants:
+            self.slots[part.slot_index].click_state = "待填写"
+            self._update_window_row(part.slot_index)
+        job = TimedFillJob(participants, target, self.event_queue, LOG)
+        self.armed_job = job
+        self.armed = True
+        self._set_armed(True)
+        self.countdown_var.set(format_countdown(remain))
+        self.click_status_var.set(
+            f"已准备，等待 {beijing_text(target, millis=True)} 自动填写（不提交）"
+        )
+        self._set_status(
+            f"一键填写已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口（不点击）"
+        )
         job.start()
 
     def _collect_normal_participants(
@@ -3493,6 +3662,17 @@ class App:
 
     def _refresh_click_ready(self) -> None:
         running = sum(1 for s in self.slots if s.state == STATE_RUNNING)
+        if self._trigger_mode() == "fill":
+            ready = sum(1 for s in self.slots if s.state == STATE_RUNNING and s.cdp_ready)
+            if self.edge_mode == EDGE_MODE_NORMAL:
+                self.click_ready_var.set("普通窗口模式不支持一键填写（需 CDP）")
+            elif self.armed:
+                self.click_ready_var.set(f"已锁定 · {ready}/{running} 窗口待填写")
+            elif running:
+                self.click_ready_var.set(f"{ready}/{running} 窗口可一键填写")
+            else:
+                self.click_ready_var.set("没有运行中的窗口")
+            return
         if self.edge_mode == EDGE_MODE_NORMAL:
             ready = sum(1 for s in self.slots if s.state == STATE_RUNNING and s.normal and s.hwnd)
             if self.armed:
@@ -3577,6 +3757,12 @@ class App:
         menu.add_command(label="编辑", command=self._edit_person)
         menu.add_command(label="删除", command=self._delete_person)
         menu.add_command(label="分配到窗口…", command=self._assign_selected_person)
+        copy_menu = tk.Menu(menu, tearoff=False)
+        for key, title in (("name", "姓名"), ("phone", "手机号"), ("id_number", "身份证号"), ("note", "备注")):
+            copy_menu.add_command(
+                label=f"复制{title}", command=lambda k=key: self._copy_person_field(k)
+            )
+        menu.add_cascade(label="复制", menu=copy_menu)
         try:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
@@ -3641,7 +3827,34 @@ class App:
             self.selection_label_var.set(f"当前人员：{person.get('name', '')} · {where}")
         else:
             self.selection_label_var.set("当前未选择窗口")
+        self._update_copy_panel(person)
         self._update_click_buttons()
+
+    def _update_copy_panel(self, person: Optional[dict] = None) -> None:
+        if not hasattr(self, "copy_value_vars"):
+            return
+        for key, var in self.copy_value_vars.items():
+            value = str(person.get(key, "") or "") if person else ""
+            var.set(value)
+            btn = self.copy_buttons.get(key)
+            if btn is not None:
+                btn.state(["!disabled"] if value else ["disabled"])
+
+    def _copy_person_field(self, key: str) -> None:
+        labels = {"name": "姓名", "phone": "手机号", "id_number": "身份证号", "note": "备注"}
+        var = getattr(self, "copy_value_vars", {}).get(key)
+        value = var.get() if var is not None else ""
+        if not value:
+            self._set_status(f"{labels.get(key, key)}为空，没有可复制内容。")
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(value)
+            self.root.update_idletasks()
+            self._set_status(f"已复制{labels.get(key, key)}。")
+            LOG.info("已复制选中人员的%s", labels.get(key, key))
+        except Exception as exc:
+            messagebox.showerror("复制失败", f"无法写入剪贴板：{exc}", parent=self.root)
 
     # ------------------------------------------------------------------
     # 人员管理
@@ -5148,6 +5361,67 @@ class App:
             if self.armed and self.armed_job:
                 self.click_status_var.set(f"已准备，等待 {event[1]}")
                 self._set_status(f"定时点击已准备：{event[1]}")
+        elif kind == "fill_armed":
+            if self.armed and self.armed_job:
+                self.click_status_var.set(f"已准备，等待 {event[1]}")
+                self._set_status(f"一键填写已准备：{event[1]}")
+        elif kind == "fill_started":
+            self.click_status_var.set("到点，正在填写姓名/身份证/手机号（不点击、不提交）…")
+            self._set_status(self.click_status_var.get())
+        elif kind == "fill_result":
+            idx = int(event[1])
+            result = event[2]
+            if 0 <= idx < len(self.slots):
+                if getattr(result, "error", ""):
+                    self.slots[idx].click_state = "填写失败"
+                    LOG.error("窗口 %d 一键填写失败：%s", idx + 1, result.error)
+                elif getattr(result, "filled", []):
+                    self.slots[idx].click_state = (
+                        "已填写" if not getattr(result, "missing", []) else "部分填写"
+                    )
+                    LOG.info("窗口 %d 已填写：%s", idx + 1, "、".join(result.filled))
+                else:
+                    self.slots[idx].click_state = "未填写"
+                self._update_window_row(idx)
+        elif kind in ("fill_done", "fill_failed"):
+            results = list(event[1])
+            target_text = str(event[2])
+            self._finish_click_job()
+            ok = [r for r in results if not getattr(r, "error", "") and getattr(r, "filled", [])]
+            bad = [r for r in results if getattr(r, "error", "")]
+            self.click_status_var.set(
+                f"一键填写结束：{len(ok)} 个窗口已填写，{len(bad)} 个失败；请人工核对并提交"
+            )
+            self._set_status(self.click_status_var.get())
+            LOG.info("一键填写结束：已填写 %d，失败 %d（未点击、未提交）", len(ok), len(bad))
+            if not self.smoke:
+                labels = {"name": "姓名", "id_number": "身份证号", "phone": "手机号"}
+                lines = [
+                    f"目标时间：{target_text}",
+                    f"已填写：{len(ok)} 个窗口",
+                    f"失败：{len(bad)} 个窗口",
+                    "",
+                    "程序只填写了输入框，没有点击“预约/提交”，也没有绕过验证码、短信或人脸核验。",
+                    "请立即到各窗口核对内容并手动提交。",
+                ]
+                incomplete = [
+                    r
+                    for r in results
+                    if not getattr(r, "error", "") and getattr(r, "missing", [])
+                ]
+                if incomplete:
+                    lines.append("")
+                    lines.append("未填完整：")
+                    for r in incomplete[:8]:
+                        miss = "、".join(labels.get(x, x) for x in r.missing)
+                        lines.append(f"窗口 {r.slot_index + 1}：缺少 {miss}")
+                if bad:
+                    lines.append("")
+                    lines.append("失败窗口：")
+                    for r in bad[:8]:
+                        lines.append(f"窗口 {r.slot_index + 1}：{r.error}")
+                if bad or incomplete:
+                    messagebox.showwarning("一键填写未完整完成", "\n".join(lines), parent=self.root)
         elif kind == "click_progress":
             self.click_status_var.set(str(event[1]))
             self._set_status(str(event[1]))
@@ -5208,8 +5482,8 @@ class App:
             if self.armed:
                 self._finish_click_job()
                 self.click_status_var.set(f"已取消：{event[1]}")
-                self._set_status(f"定时点击已取消：{event[1]}")
-                LOG.info("定时点击取消：%s", event[1])
+                self._set_status(f"任务已取消：{event[1]}")
+                LOG.info("任务取消：%s", event[1])
         elif kind == "edge_diagnosis":
             report = event[1]
             text = format_edge_diagnosis(report)
@@ -5603,10 +5877,12 @@ class App:
             "2. 录入或导入预约人员，并分配到窗口；\n"
             "3. 选择窗口数量（4/6/8/9），点“启动全部窗口”；\n"
             "   共享模式第一次会关闭 Edge 并复制登录状态，之后可同时使用 Edge；\n"
-            "4. 在每个窗口里手动填好信息，停在预约按钮页面；\n"
-            "5. 到“定时点击”里取点、设北京时间、勾选确认、准备执行。\n\n"
-            "程序会在指定时间向每个窗口发送一次真实左键点击；\n"
-            "不填写表单、不自动提交其他内容，验证码/短信/人脸请本人处理。\n\n"
+            "4. 定时点击：在每个窗口里手动填好信息，停在预约按钮页面；\n"
+            "   到“定时点击”里取点、设北京时间、勾选确认、准备执行；\n"
+            "5. 一键填写：在“触发方式”选择“一键填写（到点，不提交）”，\n"
+            "   到点自动填写姓名、身份证号、手机号，然后由本人在各窗口点击提交。\n\n"
+            "定时点击会向每个窗口发送一次真实左键点击，可能直接提交预约；\n"
+            "一键填写不会点击预约/提交按钮，也不会绕过验证码、短信或人脸核验。\n\n"
             "共享模式下窗口标题会显示【窗口N·姓名】，便于区分。",
             parent=self.root,
         )
@@ -5870,7 +6146,7 @@ class App:
             "使用说明",
             "未找到“使用说明.txt”。\n\n"
             "基本流程：填写网址 → 录入人员 → 分配窗口 → 启动全部窗口。\n"
-            "验证码、短信验证和最终提交请本人操作。",
+            "一键填写只填姓名/身份证号/手机号，不点击、不提交；验证码和最终提交请本人操作。",
             parent=self.root,
         )
 
@@ -6078,7 +6354,9 @@ class App:
             "默认共用本机 Edge 登录状态（所有窗口同一账号）；\n"
             "也可切换为独立配置，或“普通窗口（无调试端口）”。\n"
             "普通窗口模式用 Win32 截图/顺序点击，约 0.5～2 秒，不是毫秒同步。\n"
-            "程序不会填写表单、不会自动提交其他内容，\n"
+            "新增“一键填写”：到目标时间自动填写姓名、身份证号、手机号，\n"
+            "不点击、不提交，由本人在各窗口核对后手动提交。\n"
+            "定时点击仍保留，会真实点击一次并可能直接提交。\n"
             "不会读取或绕过验证码、短信验证、身份核验。\n\n"
             "定时点击是真实鼠标点击，可能直接提交预约；\n"
             "预约规则、账号安全和信息使用请遵守银行规定并取得本人授权。",
