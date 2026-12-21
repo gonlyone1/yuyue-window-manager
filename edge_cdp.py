@@ -344,7 +344,7 @@ class CdpPage:
                 /(^|[\\s_-])(disabled|inactive|gray|grey)([\\s_-]|$)/i.test(cls)
             );
             const text = String(holder.innerText || holder.textContent || el.innerText || "").replace(/\\s+/g, " ").trim();
-            const blockedText = /未开始|预约未开始|暂未开放|未开放|已结束|已抢完|无库存|预约已结束|已售罄/.test(text);
+            const blockedText = /未开始|预约未开始|尚未开始|暂未开始|暂未开放|未开放|即将开始|敬请期待|已结束|已抢完|无库存|预约已结束|已售罄|名额已满/.test(text);
             const sigNow = String(el.tagName || "").toLowerCase() + "|" + String(el.id || "");
             const sigOk = !expected || sigNow === expected;
             return JSON.stringify({{

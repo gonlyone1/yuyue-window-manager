@@ -158,7 +158,7 @@ class FillResult:
 
 
 class TimedFillJob:
-    """到目标时间先点击两个进入按钮，再扫描并填写姓名/身份证/手机号，绝不点击提交。"""
+    """到目标时间点击进入填写页一次，再扫描并填写姓名/身份证/手机号，绝不点击提交。"""
 
     FIELD_LABELS = {"name": "姓名", "id_number": "身份证号", "phone": "手机号"}
 
@@ -315,11 +315,7 @@ class TimedFillJob:
         error = self._ready_click(p, 1)
         if error:
             return error
-        if self._stop.wait(self.step_delay):
-            return "已取消"
-        error = self._ready_click(p, 2)
-        if error:
-            return error
+        # 点击进入填写页后留一点页面加载时间，随后由 _run 的扫描循环识别字段。
         if self._stop.wait(self.step_delay):
             return "已取消"
         return ""
@@ -330,7 +326,7 @@ class TimedFillJob:
             self._emit("fill_armed", self.target_text)
             self._log(
                 logging.INFO,
-                "一键填写已准备：%s，%d 个窗口；到点先点击进入页2次，再扫描填写，不提交",
+                "一键填写已准备：%s，%d 个窗口；到点先点击进入页一次，再扫描填写，不提交",
                 self.target_text,
                 len(self.participants),
             )
@@ -343,7 +339,8 @@ class TimedFillJob:
             self._started = True
             self._emit("fill_started", self.target_text)
 
-            # 第一阶段：并发点击“进入填写页”和“填写前”两个按钮。
+            # 第一阶段：并发等待并点击“进入填写页”按钮（只点一次）。
+            # 提交按钮/预约按钮不在这里点击，由操作人员最后手动点击。
             with ThreadPoolExecutor(
                 max_workers=max(1, min(9, len(self.participants)))
             ) as pool:

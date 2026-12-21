@@ -10,7 +10,7 @@
 并在窗口标题栏中显示对应的预约人姓名，方便识别。
 
 本程序只做“窗口、资料管理与预约辅助”，不会自动提交预约；一键填写先点击
-两个进入按钮，再填写预约人的姓名、身份证号和手机号，提交按钮必须由本人点击；
+进入按钮一次，再填写预约人的姓名、身份证号和手机号，提交按钮必须由本人点击；
 不会读取、识别或绕过验证码、短信验证、身份核验，也不修改银行网站或绕过访问限制。
 
 依赖
@@ -91,7 +91,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.7.2"
+APP_VERSION = "5.8.0"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -246,9 +246,9 @@ EDGE_MODE_LABELS = {
 }
 EDGE_MODE_BY_LABEL = {v: k for k, v in EDGE_MODE_LABELS.items()}
 TRIGGER_MODE_LABELS = {
-    "time": "定时点击（到点）",
-    "ready": "页面就绪触发（CDP）",
-    "fill": "一键填写（到点，不提交）",
+    "time": "模式1：定时点击（提前填好）",
+    "ready": "模式1进阶：页面就绪触发（可点再点）",
+    "fill": "模式2：一键填写（到点进入并填表）",
 }
 TRIGGER_MODE_BY_LABEL = {v: k for k, v in TRIGGER_MODE_LABELS.items()}
 
@@ -2600,7 +2600,6 @@ class App:
         )
         self.target_desc_var = tk.StringVar(value=str(click_cfg.get("target_desc", "") or "尚未取点"))
         f1_cfg = click_cfg.get("fill_click1") or {}
-        f2_cfg = click_cfg.get("fill_click2") or {}
         self.fill1_x_var = tk.StringVar(
             value="" if f1_cfg.get("x") is None else str(f1_cfg.get("x"))
         )
@@ -2610,19 +2609,10 @@ class App:
         self.fill1_desc_var = tk.StringVar(
             value=str(f1_cfg.get("target_desc", "") or "尚未取点")
         )
-        self.fill2_x_var = tk.StringVar(
-            value="" if f2_cfg.get("x") is None else str(f2_cfg.get("x"))
-        )
-        self.fill2_y_var = tk.StringVar(
-            value="" if f2_cfg.get("y") is None else str(f2_cfg.get("y"))
-        )
-        self.fill2_desc_var = tk.StringVar(
-            value=str(f2_cfg.get("target_desc", "") or "尚未取点")
-        )
         self.click_ready_var = tk.StringVar(value="未准备")
         self.countdown_var = tk.StringVar(value="未准备")
         self.click_status_var = tk.StringVar(
-            value="定时点击：先手动填好并取点；一键填写：到点先点两个进入按钮，再扫描填写（不提交）。"
+            value="定时点击：先手动填好并取点；一键填写：到点自动点进入按钮，再扫描填写（不提交）。"
         )
         self.confirm_filled_var = tk.BooleanVar(value=False)
         self.trigger_mode_var = tk.StringVar(
@@ -2656,7 +2646,7 @@ class App:
             time_row,
             textvariable=self.trigger_mode_var,
             values=tuple(TRIGGER_MODE_LABELS.values()),
-            width=27,
+            width=38,
             state="readonly",
         )
         self.trigger_mode_combo.pack(side="left", padx=(6, 0))
@@ -2686,8 +2676,7 @@ class App:
         fill_points.grid(row=3, column=0, columnspan=6, sticky="ew", pady=(2, 2))
         for i, (step, title, xvar, yvar, descvar) in enumerate(
             (
-                (1, "填写第1次点击（进入页）", self.fill1_x_var, self.fill1_y_var, self.fill1_desc_var),
-                (2, "填写第2次点击（填写前）", self.fill2_x_var, self.fill2_y_var, self.fill2_desc_var),
+                (1, "填写点击（进入页）", self.fill1_x_var, self.fill1_y_var, self.fill1_desc_var),
             )
         ):
             row = ttk.Frame(fill_points)
@@ -2708,10 +2697,7 @@ class App:
             ttk.Label(row, textvariable=descvar, style="Hint.TLabel").pack(
                 side="left", fill="x", expand=True
             )
-            if step == 1:
-                self.btn_pick_fill1, self.btn_preview_fill1 = pick_btn, preview_btn
-            else:
-                self.btn_pick_fill2, self.btn_preview_fill2 = pick_btn, preview_btn
+            self.btn_pick_fill1, self.btn_preview_fill1 = pick_btn, preview_btn
 
         bottom = ttk.Frame(parent)
         bottom.grid(row=4, column=0, columnspan=6, sticky="ew", pady=(4, 2))
@@ -2735,7 +2721,7 @@ class App:
         self.click_note_label = ttk.Label(
             parent,
             text=(
-                "说明：定时点击只发送一次真实左键点击；一键填写先点两个进入按钮，再填姓名/身份证号/手机号，不点提交。"
+                "说明：定时点击只发送一次真实左键点击；一键填写到点点击进入按钮一次，再填姓名/身份证号/手机号，不点提交。"
                 "验证码、短信、人脸核验和最终提交请本人处理。窗口排列/缩放/滚动变化后需重新取点。"
             ),
             style="Hint.TLabel",
@@ -2744,7 +2730,7 @@ class App:
         self._update_point_rows_for_mode()
 
     def _update_point_rows_for_mode(self) -> None:
-        """定时点击只显示原点击坐标；一键填写才显示两个进入点击坐标。"""
+        """定时点击只显示原点击坐标；一键填写只显示进入页的一个点击坐标。"""
         try:
             if self._trigger_mode() == "fill":
                 self.click_point_label.grid_remove()
@@ -3107,10 +3093,10 @@ class App:
                 self.click_status_var.set("页面就绪触发：目标时间后按钮可用即点击；仅 CDP 模式。")
             elif self._trigger_mode() == "fill":
                 self._set_status(
-                    "一键填写：到目标时间先点击两个进入按钮，再扫描填写姓名/身份证号/手机号；绝不点击提交。"
+                    "一键填写：到目标时间等待进入按钮可点后点击一次，再扫描填写姓名/身份证号/手机号；绝不点击提交。"
                 )
                 self.click_status_var.set(
-                    "一键填写：到点先点第1次进入页、第2次填写前，再扫描填写（不提交）。"
+                    "一键填写：到点等进入按钮可点后点击一次，再扫描填写（不提交）。"
                 )
             else:
                 self._set_status("定时点击：到目标时间点击一次。")
@@ -3212,11 +3198,12 @@ class App:
             cfg["scroll_x"] = 0
             cfg["scroll_y"] = 0
             cfg["mode"] = ""
-            for step in (1, 2):
+            for step in (1,):
                 cfg.pop(f"fill_click{step}", None)
                 getattr(self, f"fill{step}_x_var").set("")
                 getattr(self, f"fill{step}_y_var").set("")
                 getattr(self, f"fill{step}_desc_var").set("尚未取点")
+            cfg.pop("fill_click2", None)
             self._save_config()
             self._refresh_click_ready()
             if reason:
@@ -3243,7 +3230,7 @@ class App:
                 parent=self.root,
             )
             return
-        title = "第1次点击（进入填写页）" if step == 1 else "第2次点击（填写前）"
+        title = "进入填写页"
         while True:
             try:
                 try:
@@ -3277,27 +3264,18 @@ class App:
         except Exception:
             desc = {"ok": False, "width": css_w, "height": css_h}
         self._save_fill_click_config(step, x, y, desc)
-        if step == 1:
-            self.fill1_x_var.set(str(x))
-            self.fill1_y_var.set(str(y))
-            self.fill1_desc_var.set(
-                f"{describe_element(desc)} · 可视区 {css_w}×{css_h}"
-                if desc.get("ok")
-                else f"未知元素 · 可视区 {css_w}×{css_h}"
-            )
-        else:
-            self.fill2_x_var.set(str(x))
-            self.fill2_y_var.set(str(y))
-            self.fill2_desc_var.set(
-                f"{describe_element(desc)} · 可视区 {css_w}×{css_h}"
-                if desc.get("ok")
-                else f"未知元素 · 可视区 {css_w}×{css_h}"
-            )
-        self.click_status_var.set(
-            f"已取第{step}次点击位置：({x}, {y})。一键填写不会点击提交按钮。"
+        self.fill1_x_var.set(str(x))
+        self.fill1_y_var.set(str(y))
+        self.fill1_desc_var.set(
+            f"{describe_element(desc)} · 可视区 {css_w}×{css_h}"
+            if desc.get("ok")
+            else f"未知元素 · 可视区 {css_w}×{css_h}"
         )
-        self._set_status(f"已取一键填写第{step}次点击位置：({x}, {y})")
-        LOG.info("一键填写第%d次点击取点：窗口 %d，(%d,%d)，%s", step, slot.index + 1, x, y, desc)
+        self.click_status_var.set(
+            f"已取进入按钮位置：({x}, {y})。一键填写不会点击提交按钮。"
+        )
+        self._set_status(f"已取一键填写进入按钮位置：({x}, {y})")
+        LOG.info("一键填写进入按钮取点：窗口 %d，(%d,%d)，%s", slot.index + 1, x, y, desc)
         self._update_click_buttons()
 
     def _preview_fill_point(self, step: int) -> None:
@@ -3306,7 +3284,7 @@ class App:
         coords = self._fill_click_coords(step)
         if not coords:
             messagebox.showwarning(
-                "缺少坐标", f"请先取“第{step}次点击”的位置。", parent=self.root
+                "缺少坐标", "请先取“进入填写页”按钮的位置。", parent=self.root
             )
             return
         x, y = coords
@@ -3633,11 +3611,9 @@ class App:
         expected_url = self.url_var.get().strip()
         expected_host = (urlparse(expected_url).hostname or "").lower()
         c1 = self._fill_click_config(1)
-        c2 = self._fill_click_config(2)
         c1_xy = self._fill_click_coords(1)
-        c2_xy = self._fill_click_coords(2)
-        if not c1_xy or not c2_xy:
-            return [], ["还没有设置一键填写的两个点击位置：第1次进入填写页、第2次填写前"]
+        if not c1_xy:
+            return [], ["还没有设置一键填写的进入按钮位置（进入填写页）"]
         viewport = (
             int(c1.get("viewport_w") or 0),
             int(c1.get("viewport_h") or 0),
@@ -3683,16 +3659,10 @@ class App:
                     note=str(person.get("note", "") or "").strip(),
                     expected_url=expected_url,
                     click1=c1_xy,
-                    click2=c2_xy,
                     click1_sig=str(c1.get("target_sig", "") or ""),
-                    click2_sig=str(c2.get("target_sig", "") or ""),
                     click1_scroll=(
                         float(c1.get("scroll_x") or 0),
                         float(c1.get("scroll_y") or 0),
-                    ),
-                    click2_scroll=(
-                        float(c2.get("scroll_x") or 0),
-                        float(c2.get("scroll_y") or 0),
                     ),
                     viewport=viewport,
                 )
@@ -3741,10 +3711,10 @@ class App:
                 return
         if not messagebox.askyesno(
             "确认一键填写",
-            f"触发方式：一键填写（先点两个进入按钮，再填写；不提交）\n"
+            f"触发方式：一键填写（到点点击进入页一次，自动填表；不提交）\n"
             f"执行时间（北京时间）：{beijing_text(target, millis=True)}\n"
             f"参与窗口：{len(participants)} 个\n\n"
-            "到点会依次点击：第1次进入填写页、第2次填写前；\n"
+            "到点会等待“未开始/灰色/不可点”的进入按钮变成可点，点击进入填写页一次；\n"
             "然后扫描页面并填写姓名、身份证号、手机号。\n"
             "绝不会点击“预约/提交”，也不会绕过验证码、短信或人脸核验。\n"
             "填写后请在每个窗口人工核对并点击提交。\n\n"
@@ -3765,7 +3735,7 @@ class App:
             f"已准备，等待 {beijing_text(target, millis=True)} 点击进入页并填写（不提交）"
         )
         self._set_status(
-            f"一键填写已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口（只点两个进入按钮）"
+            f"一键填写已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口（到点自动点进入按钮）"
         )
         job.start()
 
@@ -3883,9 +3853,7 @@ class App:
         self.btn_cancel_click.state(["!disabled"] if active else ["disabled"])
         self.btn_pick_point.state(["disabled"] if (active or self.busy) else ["!disabled"])
         self.btn_preview_point.state(["disabled"] if (active or self.busy) else ["!disabled"])
-        for name in (
-            "btn_pick_fill1", "btn_pick_fill2", "btn_preview_fill1", "btn_preview_fill2"
-        ):
+        for name in ("btn_pick_fill1", "btn_preview_fill1"):
             btn = getattr(self, name, None)
             if btn is not None:
                 btn.state(["disabled"] if (active or self.busy) else ["!disabled"])
@@ -3910,9 +3878,7 @@ class App:
         self.btn_arm_click.state(["disabled"] if self.busy else ["!disabled"])
         self.btn_pick_point.state(["disabled"] if self.busy else ["!disabled"])
         self.btn_preview_point.state(["disabled"] if self.busy else ["!disabled"])
-        for name in (
-            "btn_pick_fill1", "btn_pick_fill2", "btn_preview_fill1", "btn_preview_fill2"
-        ):
+        for name in ("btn_pick_fill1", "btn_preview_fill1"):
             btn = getattr(self, name, None)
             if btn is not None:
                 btn.state(["disabled"] if self.busy else ["!disabled"])
@@ -3926,8 +3892,8 @@ class App:
                 self.click_ready_var.set("普通窗口模式不支持一键填写（需 CDP）")
             elif self.armed:
                 self.click_ready_var.set(f"已锁定 · {ready}/{running} 窗口待填写")
-            elif not self._fill_click_coords(1) or not self._fill_click_coords(2):
-                self.click_ready_var.set("一键填写需先取两个点击位置")
+            elif not self._fill_click_coords(1):
+                self.click_ready_var.set("一键填写需先取进入按钮位置")
             elif running:
                 self.click_ready_var.set(f"{ready}/{running} 窗口可一键填写")
             else:
@@ -5661,7 +5627,7 @@ class App:
                     f"已填写：{len(ok)} 个窗口",
                     f"失败：{len(bad)} 个窗口",
                     "",
-                    "到点只点击了你设置的两个进入按钮；填写完成后没有点击“预约/提交”，也没有绕过验证码、短信或人脸核验。",
+                    "到点只点击了进入按钮一次；填写完成后没有点击“预约/提交”，也没有绕过验证码、短信或人脸核验。",
                     "请立即到各窗口核对内容并手动提交。",
                 ]
                 incomplete = [
@@ -6140,7 +6106,7 @@ class App:
             "4. 定时点击：在每个窗口里手动填好信息，停在预约按钮页面；\n"
             "   到“定时点击”里取点、设北京时间、勾选确认、准备执行；\n"
             "5. 一键填写：在“触发方式”选择“一键填写（到点，不提交）”，\n"
-            "   到点先点击两个进入按钮，再自动填写姓名、身份证号、手机号，\n"
+            "   到点先点击进入按钮一次，再自动填写姓名、身份证号、手机号，\n"
             "   然后由本人在各窗口点击提交。\n\n"
             "定时点击会向每个窗口发送一次真实左键点击，可能直接提交预约；\n"
             "一键填写不会点击预约/提交按钮，也不会绕过验证码、短信或人脸核验。\n\n"
@@ -6407,7 +6373,7 @@ class App:
             "使用说明",
             "未找到“使用说明.txt”。\n\n"
             "基本流程：填写网址 → 录入人员 → 分配窗口 → 启动全部窗口。\n"
-            "一键填写只点两个进入按钮，再填姓名/身份证号/手机号，不点击、不提交；验证码和最终提交请本人操作。",
+            "一键填写只点进入按钮一次，再填姓名/身份证号/手机号，不点击、不提交；验证码和最终提交请本人操作。",
             parent=self.root,
         )
 
@@ -6615,7 +6581,7 @@ class App:
             "默认共用本机 Edge 登录状态（所有窗口同一账号）；\n"
             "也可切换为独立配置，或“普通窗口（无调试端口）”。\n"
             "普通窗口模式用 Win32 截图/顺序点击，约 0.5～2 秒，不是毫秒同步。\n"
-            "新增“一键填写”：到目标时间先点击两个进入按钮，\n"
+            "新增“一键填写”：到目标时间点击进入按钮一次，\n"
             "然后自动填写姓名、身份证号、手机号，不点击、不提交，由本人在各窗口核对后手动提交。\n"
             "定时点击仍保留，会真实点击一次并可能直接提交。\n"
             "不会读取或绕过验证码、短信验证、身份核验。\n\n"
