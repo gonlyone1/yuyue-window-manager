@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.8.2"
+APP_VERSION = "5.8.3"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -2770,6 +2770,14 @@ class App:
         tools_menu.add_command(label="环境自检…", command=self._show_environment_check)
         tools_menu.add_command(label="手动选择 Edge 程序…", command=self._choose_edge)
         tools_menu.add_command(label="Edge 调试诊断…", command=self._show_edge_diagnosis)
+        tools_menu.add_separator()
+        tools_menu.add_command(
+            label="所有窗口页面缩小到 75%（窄窗口找按钮）",
+            command=lambda: self._scale_all_pages(0.75),
+        )
+        tools_menu.add_command(
+            label="所有窗口页面恢复 100%", command=lambda: self._scale_all_pages(1.0)
+        )
         tools_menu.add_separator()
         tools_menu.add_command(
             label="打开 Edge 配置文件夹", command=lambda: self._open_path(PROFILE_ROOT)
@@ -5824,6 +5832,30 @@ class App:
 
     def _arrange_silent(self) -> None:
         self._arrange(show_message=False)
+
+    def _scale_all_pages(self, zoom: float) -> None:
+        """小窗口（尤其 9 窗口 3x3）里工行页面按钮可能被 overflow-x:hidden 裁掉，缩放页面让按钮进入可视区。"""
+        if self.armed or self.busy:
+            return
+        slots = [s for s in self.slots if s.state == STATE_RUNNING and s.cdp]
+        if not slots:
+            messagebox.showwarning("没有运行中的窗口", "请先启动窗口。", parent=self.root)
+            return
+        pct = int(round(float(zoom) * 100))
+        ok = 0
+        for slot in slots:
+            try:
+                slot.cdp.evaluate(f"document.body.style.zoom='{float(zoom)}';'ok'", timeout=2.0)
+                ok += 1
+            except Exception:
+                LOG.exception("设置页面缩放失败：窗口 %d", slot.index + 1)
+        self._set_status(
+            f"已设置 {ok}/{len(slots)} 个窗口页面缩放为 {pct}%；请重新截图取点（缩放后坐标会变化）。"
+        )
+        self.click_status_var.set(
+            f"页面缩放 {pct}%。请重新“截图取点”，否则原坐标会失效。"
+        )
+        LOG.info("页面缩放：%d%%，%d 个窗口", pct, ok)
 
     def _arrange(self, show_message: bool = True) -> None:
         if self.armed:
