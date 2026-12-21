@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.8.3"
+APP_VERSION = "5.8.4"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -3155,7 +3155,7 @@ class App:
             return None
         return (x, y)
 
-    def _save_fill_click_config(self, step: int, x: int, y: int, desc: dict) -> None:
+    def _save_fill_click_config(self, step: int, x: int, y: int, desc: dict, zoom: str = "") -> None:
         cfg = self.config.setdefault("click", {})
         cfg[f"fill_click{step}"] = {
             "x": int(x),
@@ -3166,6 +3166,7 @@ class App:
             "scroll_y": float(desc.get("scrollY", 0) or 0),
             "target_desc": describe_element(desc),
             "target_sig": element_signature(desc),
+            "zoom": str(zoom or ""),
         }
         cfg["target_time"] = self.target_time_var.get().strip()
         cfg["trigger_mode"] = self._trigger_mode()
@@ -3185,6 +3186,26 @@ class App:
         cfg["mode"] = "cdp"
         cfg["trigger_mode"] = self._trigger_mode()
         self._save_config()
+
+    def _sync_fill_layout_to_others(
+        self, source_slot: WindowSlot, zoom: str, scroll_x: float, scroll_y: float
+    ) -> int:
+        """取点后把选中窗口的缩放和滚动位置同步到其他运行中的 CDP 窗口。"""
+        zoom_text = str(zoom or "1")
+        done = 0
+        for other in self.slots:
+            if other is source_slot or other.state != STATE_RUNNING or not other.cdp:
+                continue
+            try:
+                other.cdp.evaluate(
+                    f"document.body.style.zoom={json.dumps(zoom_text)};"
+                    f"window.scrollTo({float(scroll_x)}, {float(scroll_y)});'ok'",
+                    timeout=2.0,
+                )
+                done += 1
+            except Exception:
+                LOG.exception("同步缩放/滚动失败：窗口 %d", other.index + 1)
+        return done
 
     def _reset_click_point(self, reason: str = "") -> None:
         try:
@@ -3266,7 +3287,23 @@ class App:
             desc = slot.cdp.describe_point(x, y)
         except Exception:
             desc = {"ok": False, "width": css_w, "height": css_h}
-        self._save_fill_click_config(step, x, y, desc)
+        try:
+            zoom_text = str(
+                slot.cdp.evaluate(
+                    "document.body.style.zoom || getComputedStyle(document.body).zoom || '1'",
+                    timeout=2.0,
+                )
+                or "1"
+            )
+        except Exception:
+            zoom_text = "1"
+        self._save_fill_click_config(step, x, y, desc, zoom_text)
+        synced = self._sync_fill_layout_to_others(
+            slot,
+            zoom_text,
+            float(desc.get("scrollX", 0) or 0),
+            float(desc.get("scrollY", 0) or 0),
+        )
         self.fill1_x_var.set(str(x))
         self.fill1_y_var.set(str(y))
         self.fill1_desc_var.set(
@@ -3275,10 +3312,11 @@ class App:
             else f"未知元素 · 可视区 {css_w}×{css_h}"
         )
         self.click_status_var.set(
-            f"已取进入按钮位置：({x}, {y})。一键填写不会点击提交按钮。"
+            f"已取进入按钮位置：({x}, {y})，并同步其余 {synced} 个窗口的缩放/滚动。"
+            "若再调整窗口/缩放/滚动，请重新取点；一键填写不会点击提交按钮。"
         )
-        self._set_status(f"已取一键填写进入按钮位置：({x}, {y})")
-        LOG.info("一键填写进入按钮取点：窗口 %d，(%d,%d)，%s", slot.index + 1, x, y, desc)
+        self._set_status(f"已取一键填写进入按钮位置：({x}, {y})；同步了 {synced} 个窗口")
+        LOG.info("一键填写进入按钮取点：窗口 %d，(%d,%d)，%s；缩放=%s，同步其他窗口=%d", slot.index + 1, x, y, desc, zoom_text, synced)
         self._update_click_buttons()
 
     def _preview_fill_point(self, step: int) -> None:
@@ -3642,6 +3680,7 @@ class App:
                         float(c1.get("scroll_y") or 0),
                     ),
                     viewport=viewport,
+                    zoom=str(c1.get("zoom", "") or ""),
                 )
             )
         return participants, errors

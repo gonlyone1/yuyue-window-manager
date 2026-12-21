@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import logging
 import queue
 import threading
@@ -136,6 +137,7 @@ class FillParticipant:
     click1_scroll: tuple[float, float] = (0.0, 0.0)
     click2_scroll: tuple[float, float] = (0.0, 0.0)
     viewport: tuple[int, int] = (0, 0)
+    zoom: str = ""
 
     @property
     def label(self) -> str:
@@ -282,6 +284,14 @@ class TimedFillJob:
         while time.time() < deadline:
             if self._stop.is_set():
                 return "已取消"
+            if getattr(p, "zoom", ""):
+                try:
+                    p.page.evaluate(
+                        f"document.body.style.zoom={json.dumps(str(p.zoom))};'ok'",
+                        timeout=1.5,
+                    )
+                except Exception:
+                    pass
             self._scroll_to(p, scroll)
             try:
                 info = p.page.target_ready(int(x), int(y), sig, timeout=1.5)
