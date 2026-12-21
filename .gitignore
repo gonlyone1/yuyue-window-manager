@@ -1,6 +1,11 @@
 # 运行数据：预约人员姓名/手机号/身份证、Edge 登录 Cookie、日志
 data/
 
+# 个人表格和导出数据，绝不提交到 GitHub
+*.xlsx
+*.xls
+*.csv
+
 # 发布包与构建产物（发布包放到 GitHub Releases，不进源码仓库）
 发布/
 _internal/
