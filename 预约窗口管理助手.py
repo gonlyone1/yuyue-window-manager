@@ -77,7 +77,6 @@ from timed_click import (
     BEIJING_TZ,
     ClickParticipant,
     FillParticipant,
-    ReadyClickJob,
     TimedClickJob,
     TimedFillJob,
     beijing_now,
@@ -91,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.8.0"
+APP_VERSION = "5.8.1"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -247,7 +246,6 @@ EDGE_MODE_LABELS = {
 EDGE_MODE_BY_LABEL = {v: k for k, v in EDGE_MODE_LABELS.items()}
 TRIGGER_MODE_LABELS = {
     "time": "模式1：定时点击（提前填好）",
-    "ready": "模式1进阶：页面就绪触发（可点再点）",
     "fill": "模式2：一键填写（到点进入并填表）",
 }
 TRIGGER_MODE_BY_LABEL = {v: k for k, v in TRIGGER_MODE_LABELS.items()}
@@ -3088,10 +3086,7 @@ class App:
                     self.confirm_filled_chk.configure(text="一键填写无需勾选（只点进入按钮，不点提交）")
                 else:
                     self.confirm_filled_chk.configure(text="我已手动填好信息，页面停在目标状态")
-            if self._trigger_mode() == "ready":
-                self._set_status("页面就绪触发：目标时间后按钮可用立即点击；仅 CDP 模式。")
-                self.click_status_var.set("页面就绪触发：目标时间后按钮可用即点击；仅 CDP 模式。")
-            elif self._trigger_mode() == "fill":
+            if self._trigger_mode() == "fill":
                 self._set_status(
                     "一键填写：到目标时间等待进入按钮可点后点击一次，再扫描填写姓名/身份证号/手机号；绝不点击提交。"
                 )
@@ -3535,18 +3530,9 @@ class App:
             messagebox.showwarning("缺少坐标", "请先“从窗口截图取点”，或手动填写 X/Y。", parent=self.root)
             return
         if self.edge_mode == EDGE_MODE_NORMAL:
-            if self._trigger_mode() == "ready":
-                messagebox.showwarning(
-                    "普通模式不支持就绪触发",
-                    "页面就绪触发需要读取页面 DOM，只能在“共用模式”或“独立配置”下使用。\n"
-                    "请切换 Edge 登录方式，或把触发方式改回“定时点击（到点）”。",
-                    parent=self.root,
-                )
-                return
             self._arm_normal_click(target, remain)
             return
-        trigger_mode = self._trigger_mode()
-        participants, errors = self._collect_participants(check_target=(trigger_mode != "ready"))
+        participants, errors = self._collect_participants(check_target=True)
         if not participants:
             messagebox.showerror(
                 "没有可执行窗口",
@@ -3564,14 +3550,9 @@ class App:
             ):
                 return
         x, y = self._click_coords() or (0, 0)
-        mode_text = (
-            "页面就绪触发（目标时间后按钮可用即点击，超时 8 秒）"
-            if trigger_mode == "ready"
-            else "定时点击（到目标时间点击一次）"
-        )
         if not messagebox.askyesno(
             "确认定时点击",
-            f"触发方式：{mode_text}\n"
+            f"触发方式：模式1 定时点击（到目标时间点击你取的按钮）\n"
             f"执行时间（北京时间）：{beijing_text(target, millis=True)}\n"
             f"点击位置：X={x}  Y={y}\n"
             f"参与窗口：{len(participants)} 个\n\n"
@@ -3584,27 +3565,15 @@ class App:
         for part in participants:
             self.slots[part.slot_index].click_state = "就绪"
             self._update_window_row(part.slot_index)
-        job = (
-            ReadyClickJob(participants, target, self.event_queue, LOG)
-            if trigger_mode == "ready"
-            else TimedClickJob(participants, target, self.event_queue, LOG)
-        )
+        job = TimedClickJob(participants, target, self.event_queue, LOG)
         self.armed_job = job
         self.armed = True
         self._set_armed(True)
         self.countdown_var.set(format_countdown(remain))
-        if trigger_mode == "ready":
-            self.click_status_var.set(
-                f"已准备，{beijing_text(target, millis=True)} 后按钮就绪即点击"
-            )
-            self._set_status(
-                f"页面就绪触发已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口"
-            )
-        else:
-            self.click_status_var.set(f"已准备，等待 {beijing_text(target, millis=True)}")
-            self._set_status(
-                f"定时点击已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口"
-            )
+        self.click_status_var.set(f"已准备，等待 {beijing_text(target, millis=True)}")
+        self._set_status(
+            f"定时点击已准备：{beijing_text(target, millis=True)}，{len(participants)} 个窗口"
+        )
         job.start()
 
     def _collect_fill_participants(self) -> tuple[list[FillParticipant], list[str]]:
