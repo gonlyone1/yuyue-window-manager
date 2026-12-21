@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.8.1"
+APP_VERSION = "5.8.2"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -5315,6 +5315,36 @@ class App:
             try:
                 page, port, target = connect_page(profile_path, url, timeout=15)
                 state = page.get_state(timeout=3.0)
+                # 独立配置由命令行传 URL；Edge 偶尔在 URL 真正加载前先出现
+                # about:blank。connect_page 的兜底会在 3 秒后连上空白页，如果
+                # 不再主动导航，窗口就会一直停在空白页（交行 SPA 更常见）。
+                actual_url = str(state.get("url", "") or "")
+                actual_host = (urlparse(actual_url).hostname or "").lower()
+                expected_host = (urlparse(url).hostname or "").lower()
+                is_blank = (not actual_url) or actual_url.startswith(("about:blank", "edge://newtab"))
+                wrong_host = bool(expected_host and actual_host and not page_host_equivalent(expected_host, actual_host))
+                if is_blank or wrong_host:
+                    LOG.info("窗口 %d 连接时为 %s，主动导航到预约网址", slot_idx + 1, actual_url or "(空)")
+                    try:
+                        page.navigate(url, timeout=10)
+                    except Exception as exc:
+                        LOG.warning("窗口 %d 主动导航首次失败：%s", slot_idx + 1, exc)
+                    deadline = time.time() + 12.0
+                    while time.time() < deadline:
+                        try:
+                            state = page.get_state(timeout=2.0)
+                        except Exception:
+                            state = state or {}
+                        now_url = str(state.get("url", "") or "")
+                        now_host = (urlparse(now_url).hostname or "").lower()
+                        if (
+                            not now_url.startswith(("about:blank", "edge://newtab"))
+                            and (not expected_host or page_host_equivalent(expected_host, now_host))
+                            and str(state.get("ready", "")) in ("complete", "interactive")
+                        ):
+                            break
+                        time.sleep(0.25)
+                    LOG.info("窗口 %d 主动导航后页面：%s", slot_idx + 1, state.get("url", ""))
                 page.install_title_prefix(slot_idx + 1)
                 self.event_queue.put(
                     (
