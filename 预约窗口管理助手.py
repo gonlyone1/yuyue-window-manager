@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.8.4"
+APP_VERSION = "5.8.5"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -3155,7 +3155,34 @@ class App:
             return None
         return (x, y)
 
-    def _save_fill_click_config(self, step: int, x: int, y: int, desc: dict, zoom: str = "") -> None:
+    def _capture_scroll_containers(self, slot: WindowSlot) -> list[list[float]]:
+        """记录页面内部的滚动容器（工行的预约列表在 div.main 里滚动，不是 window）。"""
+        expr = """(() => {
+            const list = [...document.querySelectorAll('*')].filter(e => {
+                const s = getComputedStyle(e);
+                return /^(auto|scroll|overlay)$/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 5;
+            });
+            list.sort((a, b) => b.scrollHeight - a.scrollHeight);
+            return JSON.stringify(list.map(e => [Number(e.scrollTop) || 0, Number(e.scrollLeft) || 0]));
+        })()"""
+        try:
+            value = slot.cdp.evaluate(expr, timeout=2.0)
+            data = json.loads(value) if isinstance(value, str) else value
+            if isinstance(data, list):
+                return [[float(x[0]), float(x[1])] for x in data if isinstance(x, (list, tuple)) and len(x) >= 2]
+        except Exception:
+            LOG.exception("记录页面内部滚动位置失败")
+        return []
+
+    def _save_fill_click_config(
+        self,
+        step: int,
+        x: int,
+        y: int,
+        desc: dict,
+        zoom: str = "",
+        scroll_containers: Optional[list[list[float]]] = None,
+    ) -> None:
         cfg = self.config.setdefault("click", {})
         cfg[f"fill_click{step}"] = {
             "x": int(x),
@@ -3167,6 +3194,7 @@ class App:
             "target_desc": describe_element(desc),
             "target_sig": element_signature(desc),
             "zoom": str(zoom or ""),
+            "scroll_containers": list(scroll_containers or []),
         }
         cfg["target_time"] = self.target_time_var.get().strip()
         cfg["trigger_mode"] = self._trigger_mode()
@@ -3188,20 +3216,36 @@ class App:
         self._save_config()
 
     def _sync_fill_layout_to_others(
-        self, source_slot: WindowSlot, zoom: str, scroll_x: float, scroll_y: float
+        self,
+        source_slot: WindowSlot,
+        zoom: str,
+        scroll_x: float,
+        scroll_y: float,
+        scroll_containers: Optional[list[list[float]]] = None,
     ) -> int:
-        """取点后把选中窗口的缩放和滚动位置同步到其他运行中的 CDP 窗口。"""
+        """取点后把选中窗口的缩放、window 滚动和页面内部滚动同步到其他窗口。"""
         zoom_text = str(zoom or "1")
+        states = json.dumps(list(scroll_containers or []))
+        js = (
+            f"document.body.style.zoom={json.dumps(zoom_text)};"
+            f"window.scrollTo({float(scroll_x)}, {float(scroll_y)});"
+            "(() => {"
+            " const states = " + states + ";"
+            " const list = [...document.querySelectorAll('*')].filter(e => {"
+            "   const s = getComputedStyle(e);"
+            "   return /^(auto|scroll|overlay)$/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 5;"
+            " });"
+            " list.sort((a, b) => b.scrollHeight - a.scrollHeight);"
+            " list.forEach((e, i) => { if (states[i]) { e.scrollTop = states[i][0]; e.scrollLeft = states[i][1]; } });"
+            " return list.length;"
+            "})()"
+        )
         done = 0
         for other in self.slots:
             if other is source_slot or other.state != STATE_RUNNING or not other.cdp:
                 continue
             try:
-                other.cdp.evaluate(
-                    f"document.body.style.zoom={json.dumps(zoom_text)};"
-                    f"window.scrollTo({float(scroll_x)}, {float(scroll_y)});'ok'",
-                    timeout=2.0,
-                )
+                other.cdp.evaluate(js, timeout=2.0)
                 done += 1
             except Exception:
                 LOG.exception("同步缩放/滚动失败：窗口 %d", other.index + 1)
@@ -3297,12 +3341,14 @@ class App:
             )
         except Exception:
             zoom_text = "1"
-        self._save_fill_click_config(step, x, y, desc, zoom_text)
+        scroll_containers = self._capture_scroll_containers(slot)
+        self._save_fill_click_config(step, x, y, desc, zoom_text, scroll_containers)
         synced = self._sync_fill_layout_to_others(
             slot,
             zoom_text,
             float(desc.get("scrollX", 0) or 0),
             float(desc.get("scrollY", 0) or 0),
+            scroll_containers,
         )
         self.fill1_x_var.set(str(x))
         self.fill1_y_var.set(str(y))
@@ -3681,6 +3727,11 @@ class App:
                     ),
                     viewport=viewport,
                     zoom=str(c1.get("zoom", "") or ""),
+                    scroll_containers=tuple(
+                        (float(pair[0]), float(pair[1]))
+                        for pair in (c1.get("scroll_containers") or [])
+                        if isinstance(pair, (list, tuple)) and len(pair) >= 2
+                    ),
                 )
             )
         return participants, errors

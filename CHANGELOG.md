@@ -1,5 +1,12 @@
 # 版本记录
 
+## v5.8.5
+
+- 修复“其他 8 个窗口不跟着滚动”：工行页面的列表实际在 div.main 等内部滚动容器里，不是 window；旧 window.scrollTo 对它无效。
+- 取点时记录所有 overflowY=auto/scroll 的内部容器 scrollTop/scrollLeft，并同步到其余窗口；到点检查前也按记录重放。
+- 旧取点需要重新取一次（配置里没有 scroll_containers 的记录）。
+
+
 ## v5.8.4
 
 - 一键填写取点后，自动把选中窗口的页面缩放（如 75%）和滚动位置同步到其余 8 个 CDP 窗口，避免其他窗口 element_changed。

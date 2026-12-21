@@ -138,6 +138,7 @@ class FillParticipant:
     click2_scroll: tuple[float, float] = (0.0, 0.0)
     viewport: tuple[int, int] = (0, 0)
     zoom: str = ""
+    scroll_containers: tuple[tuple[float, float], ...] = ()
 
     @property
     def label(self) -> str:
@@ -269,6 +270,28 @@ class TimedFillJob:
         except Exception:
             pass
 
+    def _apply_inner_scrolls(self, p: FillParticipant) -> None:
+        """工行预约列表在 div.main 等内部容器滚动；只 window.scrollTo 不会动它。"""
+        if not p.scroll_containers:
+            return
+        states = json.dumps([list(x) for x in p.scroll_containers])
+        expr = (
+            "(() => {"
+            " const states = " + states + ";"
+            " const list = [...document.querySelectorAll('*')].filter(e => {"
+            "   const s = getComputedStyle(e);"
+            "   return /^(auto|scroll|overlay)$/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 5;"
+            " });"
+            " list.sort((a, b) => b.scrollHeight - a.scrollHeight);"
+            " list.forEach((e, i) => { if (states[i]) { e.scrollTop = states[i][0]; e.scrollLeft = states[i][1]; } });"
+            " return list.length;"
+            "})()"
+        )
+        try:
+            p.page.evaluate(expr, timeout=1.5)
+        except Exception:
+            pass
+
     def _ready_click(self, p: FillParticipant, step: int) -> str:
         """等待第 step 个按钮可点击后再点击；返回空字符串表示成功。"""
         if step == 1:
@@ -293,6 +316,7 @@ class TimedFillJob:
                 except Exception:
                     pass
             self._scroll_to(p, scroll)
+            self._apply_inner_scrolls(p)
             try:
                 info = p.page.target_ready(int(x), int(y), sig, timeout=1.5)
             except Exception as exc:
