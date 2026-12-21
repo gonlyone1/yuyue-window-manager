@@ -91,7 +91,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.7.1"
+APP_VERSION = "5.7.2"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -2662,10 +2662,12 @@ class App:
         self.trigger_mode_combo.pack(side="left", padx=(6, 0))
         self.trigger_mode_combo.bind("<<ComboboxSelected>>", self._on_trigger_mode_changed)
 
-        ttk.Label(parent, text="定时点击坐标（点击模式）", style="Field.TLabel").grid(
-            row=2, column=0, sticky="w", pady=3
+        self.click_point_label = ttk.Label(
+            parent, text="定时点击坐标（点击模式）", style="Field.TLabel"
         )
+        self.click_point_label.grid(row=2, column=0, sticky="w", pady=3)
         point_row = ttk.Frame(parent)
+        self.click_point_row = point_row
         point_row.grid(row=2, column=1, columnspan=5, sticky="w", pady=3)
         ttk.Label(point_row, text="X", style="Hint.TLabel").pack(side="left")
         ttk.Entry(point_row, textvariable=self.click_x_var, width=6).pack(side="left", padx=(3, 6))
@@ -2680,6 +2682,7 @@ class App:
         )
 
         fill_points = ttk.Frame(parent)
+        self.fill_points_frame = fill_points
         fill_points.grid(row=3, column=0, columnspan=6, sticky="ew", pady=(2, 2))
         for i, (step, title, xvar, yvar, descvar) in enumerate(
             (
@@ -2738,6 +2741,25 @@ class App:
             style="Hint.TLabel",
             wraplength=1080,
         )
+        self._update_point_rows_for_mode()
+
+    def _update_point_rows_for_mode(self) -> None:
+        """定时点击只显示原点击坐标；一键填写才显示两个进入点击坐标。"""
+        try:
+            if self._trigger_mode() == "fill":
+                self.click_point_label.grid_remove()
+                self.click_point_row.grid_remove()
+                self.fill_points_frame.grid(
+                    row=3, column=0, columnspan=6, sticky="ew", pady=(2, 2)
+                )
+            else:
+                self.fill_points_frame.grid_remove()
+                self.click_point_label.grid(row=2, column=0, sticky="w", pady=3)
+                self.click_point_row.grid(
+                    row=2, column=1, columnspan=5, sticky="w", pady=3
+                )
+        except Exception:
+            LOG.exception("切换取点区域显示失败")
 
     def _build_statusbar(self) -> None:
         bar = ttk.Frame(self.content, padding=(16, 4, 16, 4))
@@ -3093,6 +3115,7 @@ class App:
             else:
                 self._set_status("定时点击：到目标时间点击一次。")
                 self.click_status_var.set("定时点击：先手动填好并取点，到目标时间点击一次。")
+            self._update_point_rows_for_mode()
             self._refresh_click_ready()
         except Exception:
             LOG.exception("保存触发方式失败")
