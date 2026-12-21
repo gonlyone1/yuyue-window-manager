@@ -129,6 +129,13 @@ class FillParticipant:
     phone: str = ""
     note: str = ""
     expected_url: str = ""
+    click1: tuple[int, int] = (0, 0)
+    click2: tuple[int, int] = (0, 0)
+    click1_sig: str = ""
+    click2_sig: str = ""
+    click1_scroll: tuple[float, float] = (0.0, 0.0)
+    click2_scroll: tuple[float, float] = (0.0, 0.0)
+    viewport: tuple[int, int] = (0, 0)
 
     @property
     def label(self) -> str:
@@ -151,7 +158,7 @@ class FillResult:
 
 
 class TimedFillJob:
-    """到目标时间自动填写姓名/身份证/手机号，绝不发送点击或提交。"""
+    """到目标时间先点击两个进入按钮，再扫描并填写姓名/身份证/手机号，绝不点击提交。"""
 
     FIELD_LABELS = {"name": "姓名", "id_number": "身份证号", "phone": "手机号"}
 
@@ -161,8 +168,11 @@ class TimedFillJob:
         target_dt: datetime,
         event_queue: queue.Queue,
         logger: Optional[logging.Logger] = None,
-        fill_timeout: float = 5.0,
+        fill_timeout: float = 8.0,
         poll_interval: float = 0.25,
+        entry_timeout: float = 8.0,
+        entry_poll_interval: float = 0.15,
+        step_delay: float = 0.35,
     ):
         self.participants = list(participants)
         self.target_dt = target_dt
@@ -172,6 +182,9 @@ class TimedFillJob:
         self.logger = logger or logging.getLogger("yuyue")
         self.fill_timeout = float(fill_timeout)
         self.poll_interval = float(poll_interval)
+        self.entry_timeout = float(entry_timeout)
+        self.entry_poll_interval = float(entry_poll_interval)
+        self.step_delay = float(step_delay)
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._started = False
@@ -242,13 +255,82 @@ class TimedFillJob:
         except Exception as exc:
             return FillResult(p.slot_index, now, str(exc), [], required)
 
+    def _scroll_to(self, p: FillParticipant, scroll: tuple[float, float]) -> None:
+        if not scroll:
+            return
+        try:
+            p.page.evaluate(
+                f"window.scrollTo({float(scroll[0])}, {float(scroll[1])});'ok'",
+                timeout=1.5,
+            )
+            time.sleep(0.08)
+        except Exception:
+            pass
+
+    def _ready_click(self, p: FillParticipant, step: int) -> str:
+        """等待第 step 个按钮可点击后再点击；返回空字符串表示成功。"""
+        if step == 1:
+            x, y = p.click1
+            sig, scroll = p.click1_sig, p.click1_scroll
+            label = "第1次点击（进入填写页）"
+        else:
+            x, y = p.click2
+            sig, scroll = p.click2_sig, p.click2_scroll
+            label = "第2次点击（填写前）"
+        deadline = time.time() + self.entry_timeout
+        reason = "页面元素尚未出现"
+        while time.time() < deadline:
+            if self._stop.is_set():
+                return "已取消"
+            self._scroll_to(p, scroll)
+            try:
+                info = p.page.target_ready(int(x), int(y), sig, timeout=1.5)
+            except Exception as exc:
+                info = {"ready": False, "reason": str(exc)}
+            if info.get("ready"):
+                try:
+                    p.page.click(int(x), int(y), timeout=5.0)
+                    return ""
+                except Exception as exc:
+                    return f"{label}失败：{exc}"
+            reason = str(info.get("reason") or "尚未就绪")
+            if self._stop.wait(self.entry_poll_interval):
+                return "已取消"
+        return f"{label}超时：{reason}"
+
+    def _enter(self, p: FillParticipant) -> str:
+        if p.viewport:
+            try:
+                state = p.page.get_state(timeout=2.0)
+                if (
+                    abs(int(state.get("width", 0) or 0) - int(p.viewport[0])) > 4
+                    or abs(int(state.get("height", 0) or 0) - int(p.viewport[1])) > 4
+                ):
+                    return (
+                        f"窗口可视区变化：现在 {state.get('width')}×{state.get('height')}，"
+                        f"取点时 {p.viewport[0]}×{p.viewport[1]}，请重新取两个点击位置"
+                    )
+            except Exception as exc:
+                return f"无法读取窗口：{exc}"
+        error = self._ready_click(p, 1)
+        if error:
+            return error
+        if self._stop.wait(self.step_delay):
+            return "已取消"
+        error = self._ready_click(p, 2)
+        if error:
+            return error
+        if self._stop.wait(self.step_delay):
+            return "已取消"
+        return ""
+
     def _run(self) -> None:
         _set_awake(True)
         try:
             self._emit("fill_armed", self.target_text)
             self._log(
                 logging.INFO,
-                "一键填写已准备：%s，%d 个窗口，只填写、不点击、不提交",
+                "一键填写已准备：%s，%d 个窗口；到点先点击进入页2次，再扫描填写，不提交",
                 self.target_text,
                 len(self.participants),
             )
@@ -260,25 +342,38 @@ class TimedFillJob:
                 return
             self._started = True
             self._emit("fill_started", self.target_text)
+
+            # 第一阶段：并发点击“进入填写页”和“填写前”两个按钮。
+            with ThreadPoolExecutor(
+                max_workers=max(1, min(9, len(self.participants)))
+            ) as pool:
+                entry_errors = list(pool.map(self._enter, self.participants))
+            pending: list[FillParticipant] = []
+            for p, err in zip(self.participants, entry_errors):
+                if err:
+                    self.results[p.slot_index] = FillResult(
+                        p.slot_index, time.time(), err, [], self._required(p)
+                    )
+                    self._log(logging.WARNING, "窗口 %d 进入填写页失败：%s", p.slot_index + 1, err)
+                else:
+                    pending.append(p)
+
+            # 第二阶段：进入页面后反复扫描字段并填写；不点击任何提交按钮。
             deadline = time.time() + self.fill_timeout
-            pending = list(self.participants)
-            while True:
+            while pending:
                 if self._stop.is_set():
                     return
-                if pending:
-                    with ThreadPoolExecutor(
-                        max_workers=max(1, min(9, len(pending)))
-                    ) as pool:
-                        for p, result in zip(pending, pool.map(self._attempt, pending)):
-                            self.results[p.slot_index] = result
-                    pending = [
-                        p
-                        for p in pending
-                        if self.results[p.slot_index].missing
-                    ]
-                if not pending:
-                    break
-                if time.time() >= deadline:
+                with ThreadPoolExecutor(
+                    max_workers=max(1, min(9, len(pending)))
+                ) as pool:
+                    for p, result in zip(pending, pool.map(self._attempt, pending)):
+                        self.results[p.slot_index] = result
+                pending = [
+                    p
+                    for p in pending
+                    if self.results[p.slot_index].missing
+                ]
+                if not pending or time.time() >= deadline:
                     break
                 self._stop.wait(self.poll_interval)
             for p in self.participants:
