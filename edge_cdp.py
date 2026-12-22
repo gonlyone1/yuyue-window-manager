@@ -576,6 +576,159 @@ class CdpPage:
         return JSON.stringify(out);
     })()"""
 
+    def fill_icbc_options(self, options: dict, timeout: float = 8.0) -> dict:
+        """自动选工行预约网点（省/市/区县/支行）、兑换首日和数量。
+
+        通过同页 Vue 2 表单实例设置数据并调用页面原有的级联 change 方法，
+        让页面自己加载并校验可选网点/日期；绝不调用提交按钮。
+        """
+        payload = json.dumps(options or {}, ensure_ascii=False)
+        expr = self._FILL_ICBC_OPTIONS_JS.replace("__OPTIONS__", payload)
+        try:
+            value = self.evaluate(expr, timeout=timeout)
+            data = json.loads(value) if isinstance(value, str) else value
+            if isinstance(data, dict):
+                return data
+            return {"ok": False, "done": False, "message": "页面没有返回工行选项结果"}
+        except Exception as exc:
+            return {"ok": False, "done": False, "message": str(exc)}
+
+    _FILL_ICBC_OPTIONS_JS = r"""(async () => {
+        const options = __OPTIONS__;
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const text = v => String(v === undefined || v === null ? "" : v);
+        const empty = () => ({ok: true, done: false, branch: false, exchange_time: false, quantity: false, message: ""});
+
+        function findVm() {
+            const roots = [];
+            const app = document.querySelector("#app");
+            if (app && app.__vue__) roots.push(app.__vue__);
+            if (!roots.length) {
+                try {
+                    for (const el of document.querySelectorAll("*")) {
+                        if (el.__vue__) { roots.push(el.__vue__); break; }
+                    }
+                } catch (e) {}
+            }
+            const seen = new Set();
+            function walk(v) {
+                if (!v || seen.has(v)) return null;
+                seen.add(v);
+                try {
+                    if (v.$data && v.$data.queryForm &&
+                        (typeof v.firstLevelBankChange === "function" ||
+                         typeof v.branchChange === "function" ||
+                         Array.isArray(v.$data.branchOption))) return v;
+                } catch (e) {}
+                for (const c of (v.$children || [])) {
+                    const r = walk(c);
+                    if (r) return r;
+                }
+                return null;
+            }
+            for (const root of roots) {
+                const r = walk(root);
+                if (r) return r;
+            }
+            return null;
+        }
+        let vm = null;
+        for (let i = 0; i < 12; i++) {
+            vm = findVm();
+            if (vm) break;
+            await sleep(100);
+        }
+        if (!vm) {
+            return JSON.stringify({ok: false, done: false, pending: true, message: "未找到工行填写表单"});
+        }
+        const q = vm.queryForm;
+        if (!q) return JSON.stringify({ok: false, done: false, message: "工行表单数据不存在"});
+        const opt = {
+            province: text(options.province),
+            city: text(options.city),
+            county: text(options.county),
+            branch: text(options.branch),
+        };
+        const qty = text(options.quantity || "10");
+        function optText(o) { return text(o && (o.optionValue || o.label)); }
+        function same(a, b) {
+            const norm = s => text(s).replace(/(省|市|区|县|自治区|自治州|自治县)$/g, "");
+            const x = norm(a), y = norm(b);
+            return x.includes(y) || y.includes(x);
+        }
+        function selectedLabel(list, value) {
+            const o = (list || []).find(x => String(x.compareKey) === String(value));
+            return o ? optText(o) : "";
+        }
+        function findOption(list, wanted) {
+            return (list || []).find(o => !o.isDisabled && same(optText(o), wanted));
+        }
+        const out = empty();
+
+        if (q.coinType === undefined || q.coinType === null || String(q.coinType) === "") {
+            out.message = "当前页面还没有选择预约币种";
+            return JSON.stringify(out);
+        }
+
+        if (!same(selectedLabel(vm.firstBranchOption, q.province), opt.province)) {
+            const a = findOption(vm.firstBranchOption, opt.province);
+            if (!a) { out.message = "未找到省份：" + opt.province; return JSON.stringify(out); }
+            vm.$set(q, "province", a.compareKey);
+            if (typeof vm.firstLevelBankChange === "function") vm.firstLevelBankChange();
+            await sleep(120);
+        }
+        if (!same(selectedLabel(vm.secondBranchOption, q.city), opt.city)) {
+            const a = findOption(vm.secondBranchOption, opt.city);
+            if (!a) { out.message = "未找到城市：" + opt.city; return JSON.stringify(out); }
+            vm.$set(q, "city", a.compareKey);
+            if (typeof vm.secondLevelBankChange === "function") vm.secondLevelBankChange();
+            await sleep(120);
+        }
+        if (!same(selectedLabel(vm.countyBranchOption, q.county), opt.county)) {
+            const a = findOption(vm.countyBranchOption, opt.county);
+            if (!a) { out.message = "未找到区县：" + opt.county; return JSON.stringify(out); }
+            vm.$set(q, "county", a.compareKey);
+            if (typeof vm.thirdLevelBankChange === "function") vm.thirdLevelBankChange();
+            await sleep(120);
+        }
+        if (!same(selectedLabel(vm.branchOption, q.internetSite), opt.branch)) {
+            const a = findOption(vm.branchOption, opt.branch);
+            if (!a) { out.message = "未找到网点：" + opt.branch; return JSON.stringify(out); }
+            vm.$set(q, "internetSite", a.compareKey);
+            if (typeof vm.branchChange === "function") vm.branchChange();
+            // branchChange 会请求可选兑换日期；等 exchangeDate 出现。
+            for (let i = 0; i < 45; i++) {
+                if (Array.isArray(vm.exchangeDate) && vm.exchangeDate.length) break;
+                await sleep(100);
+            }
+        }
+        out.branch = same(selectedLabel(vm.branchOption, q.internetSite), opt.branch);
+        if (!out.branch) { out.message = "网点选择尚未完成"; return JSON.stringify(out); }
+
+        if (!Array.isArray(vm.exchangeDate) || !vm.exchangeDate.length) {
+            out.message = "网点兑换日期还在加载";
+            return JSON.stringify(out);
+        }
+        const firstDate = vm.exchangeDate.find(x => !x.isDisabled) || vm.exchangeDate[0];
+        if (firstDate && q.exchangeTime !== firstDate.value) {
+            vm.$set(q, "exchangeTime", firstDate.value);
+            if (typeof vm.exchangeDateChange === "function") vm.exchangeDateChange();
+        }
+        out.exchange_time = !!(firstDate && String(q.exchangeTime) === String(firstDate.value));
+
+        const numQty = Number(qty);
+        if (String(q.exchangeQuanlity) !== qty) {
+            vm.$set(q, "exchangeQuanlity", Number.isFinite(numQty) ? numQty : qty);
+        }
+        out.quantity = String(q.exchangeQuanlity) === qty;
+        out.done = out.branch && out.exchange_time && out.quantity;
+        if (!out.done) {
+            out.message = out.exchange_time ? "预约数量尚未设置成功" : "兑换日期尚未设置成功";
+        }
+        out.date = text(q.exchangeTime);
+        return JSON.stringify(out);
+    })()"""
+
     def preview_point(self, x: int, y: int, timeout: float = 3.0) -> bool:
         expr = f"""(() => {{
             const x = {int(x)}, y = {int(y)};

@@ -139,6 +139,7 @@ class FillParticipant:
     viewport: tuple[int, int] = (0, 0)
     zoom: str = ""
     scroll_containers: tuple[tuple[float, float], ...] = ()
+    icbc_options: dict = field(default_factory=dict)
 
     @property
     def label(self) -> str:
@@ -229,6 +230,8 @@ class TimedFillJob:
         required = ["name", "id_number"]
         if (p.phone or "").strip():
             required.append("phone")
+        if p.icbc_options:
+            required.extend(["branch", "exchange_time", "quantity"])
         return required
 
     def _attempt(self, p: FillParticipant) -> FillResult:
@@ -244,6 +247,13 @@ class TimedFillJob:
             filled = [str(x) for x in (data.get("filled") or [])]
             waiting = [str(x) for x in (data.get("waiting") or [])]
             ambiguous = [str(x) for x in (data.get("ambiguous") or [])]
+            text_required = [x for x in required if x in ("name", "id_number", "phone")]
+            if p.icbc_options and all(x in filled for x in text_required):
+                extra = p.page.fill_icbc_options(p.icbc_options, timeout=6.0)
+                if isinstance(extra, dict):
+                    for key in ("branch", "exchange_time", "quantity"):
+                        if extra.get(key) or extra.get("done"):
+                            filled.append(key)
             filled = [x for x in filled if x in required]
             missing = [x for x in required if x not in filled]
             return FillResult(
@@ -333,7 +343,7 @@ class TimedFillJob:
         return f"{label}超时：{reason}"
 
     def _enter(self, p: FillParticipant) -> str:
-        if p.viewport:
+        if any(p.viewport):
             try:
                 state = p.page.get_state(timeout=2.0)
                 if (

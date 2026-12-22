@@ -90,7 +90,7 @@ from timed_click import (
 )
 
 APP_NAME = "预约窗口管理助手"
-APP_VERSION = "5.8.5"
+APP_VERSION = "5.9.0"
 APP_ID = "Yuyue.WindowManager.5"
 
 # ---------------------------------------------------------------------------
@@ -1734,6 +1734,14 @@ class App:
             "show_sensitive": False,
             "welcome_seen": False,
             "main_pane_ratio": 0.0,
+            "icbc_fill": {
+                "province": "辽宁省",
+                "city": "葫芦岛市",
+                "county": "连山区",
+                "branch": "中央路支行",
+                "quantity": "10",
+                "exchange_day": "first",
+            },
             "click": {
                 "x": None,
                 "y": None,
@@ -1756,6 +1764,12 @@ class App:
             data["click"] = click
         for k, v in default["click"].items():
             click.setdefault(k, v)
+        icbc = data.get("icbc_fill")
+        if not isinstance(icbc, dict):
+            icbc = {}
+            data["icbc_fill"] = icbc
+        for k, v in default["icbc_fill"].items():
+            icbc.setdefault(k, v)
         if old_version < 4:
             data["version"] = 4
             LOG.info("配置从 v%s 升级到 v4（默认使用本机 Edge 登录状态）", old_version)
@@ -2380,8 +2394,34 @@ class App:
         self.edge_mode_hint.pack(side="left", padx=(12, 0))
         self._update_edge_mode_hint()
 
+        icbc_cfg = self.config.get("icbc_fill", {}) or {}
+        self.icbc_province_var = tk.StringVar(value=str(icbc_cfg.get("province", "") or ""))
+        self.icbc_city_var = tk.StringVar(value=str(icbc_cfg.get("city", "") or ""))
+        self.icbc_county_var = tk.StringVar(value=str(icbc_cfg.get("county", "") or ""))
+        self.icbc_branch_var = tk.StringVar(value=str(icbc_cfg.get("branch", "") or ""))
+        self.icbc_quantity_var = tk.StringVar(value=str(icbc_cfg.get("quantity", "10") or "10"))
+        icbc_row = ttk.Frame(self.settings_frame)
+        icbc_row.grid(row=4, column=0, columnspan=4, sticky="w", pady=(7, 0))
+        ttk.Label(icbc_row, text="工行自动选网点", style="Field.TLabel").pack(
+            side="left", padx=(0, 6)
+        )
+        for label, var, width in (
+            ("省", self.icbc_province_var, 8),
+            ("市", self.icbc_city_var, 10),
+            ("区县", self.icbc_county_var, 8),
+            ("网点", self.icbc_branch_var, 16),
+            ("预约数量", self.icbc_quantity_var, 4),
+        ):
+            ttk.Label(icbc_row, text=label, style="Hint.TLabel").pack(side="left", padx=(6, 2))
+            entry = ttk.Entry(icbc_row, textvariable=var, width=width)
+            entry.pack(side="left")
+            entry.bind("<FocusOut>", lambda _e: self._save_icbc_settings())
+        ttk.Label(icbc_row, text="兑换日期自动选首日", style="Hint.TLabel").pack(
+            side="left", padx=(10, 0)
+        )
+
         buttons = ttk.Frame(self.settings_frame)
-        buttons.grid(row=4, column=0, columnspan=4, sticky="e", pady=(8, 0))
+        buttons.grid(row=5, column=0, columnspan=4, sticky="e", pady=(8, 0))
         self.btn_launch_all = AccentButton(
             buttons, text="启动全部窗口", command=self._launch_all
         )
@@ -3679,6 +3719,16 @@ class App:
             int(c1.get("viewport_w") or 0),
             int(c1.get("viewport_h") or 0),
         )
+        icbc_options: dict = {}
+        if "icbc.com.cn" in expected_host:
+            icbc_options = self._icbc_fill_options()
+            if not all(
+                icbc_options.get(k, "").strip()
+                for k in ("province", "city", "county", "branch", "quantity")
+            ):
+                return [], [
+                    "工行一键填写需要先设置：省、市、区县、网点、预约数量（默认10）；兑换日期自动选首日"
+                ]
         participants: list[FillParticipant] = []
         errors: list[str] = []
         for slot in self.slots:
@@ -3732,6 +3782,7 @@ class App:
                         for pair in (c1.get("scroll_containers") or [])
                         if isinstance(pair, (list, tuple)) and len(pair) >= 2
                     ),
+                    icbc_options=dict(icbc_options),
                 )
             )
         return participants, errors
@@ -3745,6 +3796,7 @@ class App:
                 parent=self.root,
             )
             return
+        self._save_icbc_settings()
         try:
             target = parse_beijing_time(self.target_time_var.get())
         except Exception as exc:
@@ -3776,12 +3828,21 @@ class App:
                 parent=self.root,
             ):
                 return
+        extra_line = ""
+        if participants and participants[0].icbc_options:
+            ic = participants[0].icbc_options
+            extra_line = (
+                f"工行网点：{ic.get('province', '')}{ic.get('city', '')}"
+                f"{ic.get('county', '')}{ic.get('branch', '')}\n"
+                f"兑换日期：首日；预约数量：{ic.get('quantity', '10')}\n"
+            )
         if not messagebox.askyesno(
             "确认一键填写",
             f"触发方式：一键填写（到点点击进入页一次，自动填表；不提交）\n"
             f"执行时间（北京时间）：{beijing_text(target, millis=True)}\n"
-            f"参与窗口：{len(participants)} 个\n\n"
-            "到点会等待“未开始/灰色/不可点”的进入按钮变成可点，点击进入填写页一次；\n"
+            f"参与窗口：{len(participants)} 个\n"
+            f"{extra_line}"
+            f"\n到点会等待“未开始/灰色/不可点”的进入按钮变成可点，点击进入填写页一次；\n"
             "然后扫描页面并填写姓名、身份证号、手机号。\n"
             "绝不会点击“预约/提交”，也不会绕过验证码、短信或人脸核验。\n"
             "填写后请在每个窗口人工核对并点击提交。\n\n"
@@ -4401,6 +4462,22 @@ class App:
         if self.armed:
             return
         self.config["url"] = self.url_var.get().strip()
+        self._save_config()
+
+    def _icbc_fill_options(self) -> dict:
+        return {
+            "province": self.icbc_province_var.get().strip(),
+            "city": self.icbc_city_var.get().strip(),
+            "county": self.icbc_county_var.get().strip(),
+            "branch": self.icbc_branch_var.get().strip(),
+            "quantity": self.icbc_quantity_var.get().strip() or "10",
+            "exchange_day": "first",
+        }
+
+    def _save_icbc_settings(self) -> None:
+        if self.armed:
+            return
+        self.config["icbc_fill"] = self._icbc_fill_options()
         self._save_config()
 
     def _on_count_changed(self, _event: Any = None) -> None:
@@ -5718,7 +5795,14 @@ class App:
             self._set_status(self.click_status_var.get())
             LOG.info("一键填写结束：已填写 %d，失败 %d（未点击、未提交）", len(ok), len(bad))
             if not self.smoke:
-                labels = {"name": "姓名", "id_number": "身份证号", "phone": "手机号"}
+                labels = {
+                    "name": "姓名",
+                    "id_number": "身份证号",
+                    "phone": "手机号",
+                    "branch": "预约网点",
+                    "exchange_time": "兑换日期",
+                    "quantity": "预约数量",
+                }
                 lines = [
                     f"目标时间：{target_text}",
                     f"已填写：{len(ok)} 个窗口",
