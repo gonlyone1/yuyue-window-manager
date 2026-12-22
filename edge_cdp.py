@@ -731,7 +731,12 @@ class CdpPage:
 
     def preview_point(self, x: int, y: int, timeout: float = 3.0) -> bool:
         expr = f"""(() => {{
-            const x = {int(x)}, y = {int(y)};
+            const x0 = {int(x)}, y0 = {int(y)};
+            // 工行窄窗口为了找按钮会设置 body.style.zoom=0.75。
+            // fixed 元素的 left/top 也会被 CSS zoom 缩放；预览红点必须反算，
+            // 否则红点会跑到按钮左边（实际点击坐标是对的）。
+            const bz = parseFloat(window.getComputedStyle(document.body).zoom) || 1;
+            const x = x0 / bz, y = y0 / bz;
             const old = document.getElementById("__yuyue_click_mark");
             if (old) old.remove();
             const d = document.createElement("div");

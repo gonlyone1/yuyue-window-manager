@@ -1,5 +1,11 @@
 # 版本记录
 
+## v5.9.2
+
+- 修复页面缩放 75% 后“预览红点”位置偏移：CSS zoom 会同时缩放 fixed 元素的 left/top，预览坐标现在按 body zoom 反算。
+- 实际点击坐标在 v5.9.1 已正确（describe_point 命中了未开始按钮）；本版修正视觉预览红点。
+
+
 ## v5.9.1
 
 - 修复工行取点错位：旧截图用 window.scrollY + clip；工行实际在 div.main 内部滚动，window.scrollY=0，截到页面顶部。
