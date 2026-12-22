@@ -770,29 +770,16 @@ class CdpPage:
             height = int(state.get("height", 0) or 0)
         if width <= 0 or height <= 0:
             raise CdpError("无法读取页面可视区尺寸")
-        # clip 使用的是“页面坐标”，不是“视口坐标”；页面横向/纵向滚动后
-        # 必须加上 scrollX/scrollY，否则截到的是页面左上角，和用户看到的区域不一致。
-        scroll_x = 0.0
-        scroll_y = 0.0
-        try:
-            state = self.get_state(timeout=timeout)
-            scroll_x = float(state.get("scrollX", 0) or 0)
-            scroll_y = float(state.get("scrollY", 0) or 0)
-        except Exception:
-            pass
+        # 不要再用 scroll + clip：工行列表是在 div.main 内部滚动，
+        # window.scrollY 一直是 0，带 clip 会截到页面顶部，和窗口里看到的
+        # 按钮位置对不上（取点错位）。不传 clip 让 Chromium 直接截当前视口，
+        # 内部滚动容器当前显示的内容也会如实出现在截图里。
         result = self.request(
             "Page.captureScreenshot",
             {
                 "format": "png",
                 "fromSurface": True,
                 "captureBeyondViewport": False,
-                "clip": {
-                    "x": scroll_x,
-                    "y": scroll_y,
-                    "width": width,
-                    "height": height,
-                    "scale": 1,
-                },
             },
             timeout=timeout,
         )
