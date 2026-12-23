@@ -1,5 +1,13 @@
 # 版本记录
 
+## v5.10.0
+
+- 架构重构：主程序从 7000+ 行单文件拆分为 7 个模块；新拆出 `data_helpers`（纯函数跨平台）、`win32_helpers`（Win32 绑定/窗口枚举/剪贴板/进程树）、`edge_discovery`（Edge 查找/安全软件/诊断/启动参数）。
+- 拆分为**纯 partition**：121 个命名节点 + 103 个孤儿语句逐字节一致，仅 `APP_VERSION` 一处刻意变更；经 AST 等价校验 + 名字解析校验。
+- 新增测试：`tests/test_refactor.py`（132 个纯函数测试点，Linux/Windows 双平台通过）+ `tests/test_windows_integration.py`（64 个 Windows 专属集成测试点）。
+- Windows 验证：`--version` / `--self-test` 8/8 / `--smoke-test` 全量 GUI 构建 / PyInstaller onedir 产物 6 模块全收集 + exe 三入口 exit=0。
+- **无行为变化**：所有函数体逐字节保留，仅模块归属调整 + 版本号 5.9.0 → 5.10.0。
+
 ## v5.9.2
 
 - 修复页面缩放 75% 后“预览红点”位置偏移：CSS zoom 会同时缩放 fixed 元素的 left/top，预览坐标现在按 body zoom 反算。
